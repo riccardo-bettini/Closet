@@ -95,6 +95,7 @@ fun EmojiPickerDialog(
             tonalElevation = 8.dp,
             shadowElevation = 24.dp,
             modifier = Modifier
+                .adaptiveDialogWidth()
                 .fillMaxWidth(0.92f)
                 .padding(vertical = 20.dp)
         ) {
@@ -335,6 +336,7 @@ fun FolderEditDialog(
             tonalElevation = 8.dp,
             shadowElevation = 24.dp,
             modifier = Modifier
+                .adaptiveDialogWidth()
                 .fillMaxWidth(0.92f)
                 .heightIn(max = 620.dp)
                 .graphicsLayer {
@@ -599,6 +601,7 @@ fun FolderCreateDialog(
             tonalElevation = 8.dp,
             shadowElevation = 24.dp,
             modifier = Modifier
+                .adaptiveDialogWidth()
                 .fillMaxWidth(0.92f)
                 .heightIn(max = 620.dp)
                 .graphicsLayer {
@@ -885,6 +888,7 @@ fun AddOrEditClothingDialog(
             tonalElevation = 8.dp,
             shadowElevation = 24.dp,
             modifier = Modifier
+                .adaptiveDialogWidth()
                 .fillMaxWidth(0.92f)
                 .heightIn(max = 680.dp)
                 .graphicsLayer {
@@ -1337,6 +1341,7 @@ fun ClothingDetailDialog(
                 tonalElevation = 10.dp,
                 shadowElevation = 28.dp,
                 modifier = Modifier
+                    .adaptiveDialogWidth()
                     .fillMaxWidth(0.90f)
                     .heightIn(max = 700.dp)
                     .graphicsLayer {

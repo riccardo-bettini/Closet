@@ -156,24 +156,15 @@ fun AppUpdateSection(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(
+                Text(
+                    text = "Note di rilascio",
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.textPrimary,
                     modifier = Modifier
                         .weight(1f)
                         .padding(end = 12.dp)
-                ) {
-                    Text(
-                        text = "Note di rilascio",
-                        fontSize = 14.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colors.textPrimary
-                    )
-                    Text(
-                        text = "Visualizza tutte le novità e modifiche di questa versione",
-                        fontSize = 12.sp,
-                        color = colors.textMuted,
-                        lineHeight = 16.sp
-                    )
-                }
+                )
 
                 FilledTonalButton(
                     onClick = onOpenReleaseNotes,
@@ -203,24 +194,15 @@ fun AppUpdateSection(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(
+                Text(
+                    text = "Cerca aggiornamenti all'avvio",
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.textPrimary,
                     modifier = Modifier
                         .weight(1f)
                         .padding(end = 12.dp)
-                ) {
-                    Text(
-                        text = "Cerca aggiornamenti all'avvio",
-                        fontSize = 14.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colors.textPrimary
-                    )
-                    Text(
-                        text = "Controlla automaticamente la presenza di nuove versioni all'apertura dell'app",
-                        fontSize = 12.sp,
-                        color = colors.textMuted,
-                        lineHeight = 16.sp
-                    )
-                }
+                )
 
                 Switch(
                     checked = autoCheckUpdatesOnStartup,

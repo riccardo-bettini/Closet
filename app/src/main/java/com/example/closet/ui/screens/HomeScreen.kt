@@ -27,6 +27,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
@@ -34,6 +35,8 @@ import androidx.compose.foundation.gestures.awaitTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.drag
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.horizontalScroll
@@ -321,13 +324,20 @@ fun getCardinalLabel(degrees: Float): Pair<String, String> {
 // ISOLA SUPERIORE AZIONI (ONE UI TOP ACTION ISLAND)
 // =========================================================================
 
+private enum class TopIslandLeadingAction { NONE, SEARCH, SCHOOL }
+
 @Composable
 fun OneUITopActionIsland(
     showSearchButton: Boolean = false,
     isSearchActive: Boolean = false,
     onSearchClick: () -> Unit = {},
+    showSchoolScheduleButton: Boolean = false,
+    schoolAccent: Color = LocalOneUIColors.current.accent,
+    onSchoolScheduleClick: () -> Unit = {},
     showTodayButton: Boolean = false,
     todayDayNumber: String = "",
+    todayAccent: Color = LocalOneUIColors.current.accent,
+    onTodayClick: () -> Unit = {},
     hasActiveReminders: Boolean = false,
     onReminderClick: () -> Unit = {},
     isMoreMenuOpen: Boolean = false,
@@ -340,6 +350,44 @@ fun OneUITopActionIsland(
         label = "moreIconRotation"
     )
 
+    val currentLeadingAction = when {
+        showSearchButton -> TopIslandLeadingAction.SEARCH
+        showSchoolScheduleButton -> TopIslandLeadingAction.SCHOOL
+        else -> TopIslandLeadingAction.NONE
+    }
+    var lastActiveLeadingAction by remember { mutableStateOf(TopIslandLeadingAction.SEARCH) }
+    SideEffect {
+        if (currentLeadingAction != TopIslandLeadingAction.NONE) {
+            lastActiveLeadingAction = currentLeadingAction
+        }
+    }
+    val shownLeadingAction = if (currentLeadingAction != TopIslandLeadingAction.NONE) {
+        currentLeadingAction
+    } else {
+        lastActiveLeadingAction
+    }
+
+    val reminderBgColor by animateColorAsState(
+        targetValue = if (hasActiveReminders) colors.accent else colors.surfaceSecondary,
+        animationSpec = tween(200),
+        label = "topIslandReminderBg"
+    )
+    val reminderTint by animateColorAsState(
+        targetValue = if (hasActiveReminders) Color.White else colors.textSecondary,
+        animationSpec = tween(200),
+        label = "topIslandReminderTint"
+    )
+    val moreBgColor by animateColorAsState(
+        targetValue = if (isMoreMenuOpen) colors.accentContainer else Color.Transparent,
+        animationSpec = tween(180),
+        label = "topIslandMoreBg"
+    )
+    val moreTint by animateColorAsState(
+        targetValue = if (isMoreMenuOpen) colors.accent else colors.textPrimary,
+        animationSpec = tween(180),
+        label = "topIslandMoreTint"
+    )
+
     Surface(
         shape = CircleShape,
         color = colors.islandBackground,
@@ -349,48 +397,127 @@ fun OneUITopActionIsland(
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            if (showTodayButton) {
-                Box(
-                    modifier = Modifier
-                        .size(32.dp)
-                        .clip(CircleShape)
-                        .background(colors.accentContainer)
-                        .border(
-                            width = 1.5.dp,
-                            color = colors.accent,
-                            shape = CircleShape
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = todayDayNumber,
-                        color = colors.accent,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = FontFamily.Default,
-                        style = ComposeTextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
-                    )
+            androidx.compose.animation.AnimatedVisibility(
+                visible = showTodayButton,
+                enter = fadeIn(tween(180)) + expandHorizontally(
+                    expandFrom = Alignment.End,
+                    animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)
+                ) + scaleIn(
+                    initialScale = 0.7f,
+                    animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)
+                ),
+                exit = fadeOut(tween(130)) + shrinkHorizontally(
+                    shrinkTowards = Alignment.End,
+                    animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)
+                ) + scaleOut(targetScale = 0.7f)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .background(todayAccent.copy(alpha = if (colors.isDark) 0.22f else 0.14f))
+                            .border(
+                                width = 1.5.dp,
+                                color = todayAccent,
+                                shape = CircleShape
+                            )
+                            .clickable(onClick = onTodayClick),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = todayDayNumber,
+                            color = todayAccent,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Default,
+                            style = ComposeTextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(4.dp))
                 }
             }
 
-            if (showSearchButton) {
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(if (isSearchActive) colors.accent else Color.Transparent)
-                        .clickable(onClick = onSearchClick),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Search,
-                        contentDescription = "Cerca",
-                        tint = if (isSearchActive) Color.White else colors.textPrimary,
-                        modifier = Modifier.size(20.dp)
-                    )
+            androidx.compose.animation.AnimatedVisibility(
+                visible = currentLeadingAction != TopIslandLeadingAction.NONE,
+                enter = fadeIn(tween(200)) + expandHorizontally(
+                    expandFrom = Alignment.End,
+                    animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow)
+                ) + scaleIn(
+                    initialScale = 0.65f,
+                    animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow)
+                ),
+                exit = fadeOut(tween(140)) + shrinkHorizontally(
+                    shrinkTowards = Alignment.End,
+                    animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)
+                ) + scaleOut(targetScale = 0.65f)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    AnimatedContent(
+                        targetState = shownLeadingAction,
+                        transitionSpec = {
+                            (fadeIn(tween(180)) + scaleIn(
+                                initialScale = 0.7f,
+                                animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow)
+                            )) togetherWith (fadeOut(tween(110)) + scaleOut(targetScale = 0.7f))
+                        },
+                        label = "topIslandLeadingActionMorph"
+                    ) { action ->
+                        when (action) {
+                            TopIslandLeadingAction.SEARCH -> {
+                                val searchBgColor by animateColorAsState(
+                                    targetValue = if (isSearchActive) colors.accent else Color.Transparent,
+                                    animationSpec = tween(180),
+                                    label = "topIslandSearchBg"
+                                )
+                                val searchTint by animateColorAsState(
+                                    targetValue = if (isSearchActive) Color.White else colors.textPrimary,
+                                    animationSpec = tween(180),
+                                    label = "topIslandSearchTint"
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(searchBgColor)
+                                        .clickable(onClick = onSearchClick),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Search,
+                                        contentDescription = "Cerca",
+                                        tint = searchTint,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+
+                            TopIslandLeadingAction.SCHOOL -> {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.surfaceSecondary)
+                                        .clickable(onClick = onSchoolScheduleClick),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.School,
+                                        contentDescription = "Orario settimanale",
+                                        tint = schoolAccent,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                            }
+
+                            TopIslandLeadingAction.NONE -> {
+                                Spacer(modifier = Modifier.size(34.dp))
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(4.dp))
                 }
             }
 
@@ -398,30 +525,32 @@ fun OneUITopActionIsland(
                 modifier = Modifier
                     .size(34.dp)
                     .clip(CircleShape)
-                    .background(if (hasActiveReminders) colors.accent else colors.surfaceSecondary)
+                    .background(reminderBgColor)
                     .clickable(onClick = onReminderClick),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = if (hasActiveReminders) Icons.Filled.Notifications else Icons.Outlined.Notifications,
                     contentDescription = "Promemoria",
-                    tint = if (hasActiveReminders) Color.White else colors.textSecondary,
+                    tint = reminderTint,
                     modifier = Modifier.size(19.dp)
                 )
             }
+
+            Spacer(modifier = Modifier.width(4.dp))
 
             Box(
                 modifier = Modifier
                     .size(34.dp)
                     .clip(CircleShape)
-                    .background(if (isMoreMenuOpen) colors.accentContainer else Color.Transparent)
+                    .background(moreBgColor)
                     .clickable(onClick = onMoreOptionsClick),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Default.MoreVert,
                     contentDescription = "Opzioni",
-                    tint = if (isMoreMenuOpen) colors.accent else colors.textPrimary,
+                    tint = moreTint,
                     modifier = Modifier
                         .size(20.dp)
                         .graphicsLayer { rotationZ = moreRotation }
@@ -440,30 +569,30 @@ fun TopActionMenuItem(
     onClick: () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(14.dp),
         color = Color.Transparent,
         modifier = Modifier
             .fillMaxWidth()
-            .height(40.dp)
+            .height(46.dp)
             .clickable(onClick = onClick)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 12.dp),
+                .padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(11.dp)
+            horizontalArrangement = Arrangement.spacedBy(13.dp)
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = iconTint,
-                modifier = Modifier.size(18.5.dp)
+                modifier = Modifier.size(21.5.dp)
             )
             Text(
                 text = title,
                 color = titleColor,
-                fontSize = 13.5.sp,
+                fontSize = 15.5.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 modifier = Modifier.basicMarquee()
@@ -488,6 +617,28 @@ private fun getIslandTabIcons(tab: IslandTabType): Pair<ImageVector, ImageVector
     IslandTabType.TRIP -> Icons.Filled.Work to Icons.Outlined.Work
     IslandTabType.TRANSFERS_ACTIVITY -> Icons.Default.History to Icons.Outlined.History
     IslandTabType.TOOLS -> Icons.Filled.Construction to Icons.Outlined.Construction
+}
+
+fun calculateOneUIFloatingIslandWidth(tabCount: Int): Dp {
+    val safeTabCount = tabCount.coerceIn(2, MAX_ISLAND_TABS)
+    val collapsedWidthF = when {
+        safeTabCount <= 3 -> 42f
+        safeTabCount == 4 -> 38f
+        else -> 34f
+    }
+    val expandedExtraWidthF = when {
+        safeTabCount <= 3 -> 42f
+        safeTabCount == 4 -> 38f
+        else -> 36f
+    }
+    val spacingF = 4f
+    val horizontalPadF = 5f
+    return (
+            horizontalPadF * 2f +
+                    safeTabCount * collapsedWidthF +
+                    expandedExtraWidthF +
+                    (safeTabCount - 1) * spacingF
+            ).dp
 }
 
 @Composable
@@ -518,12 +669,7 @@ fun OneUIFloatingIsland(
     val spacingF = 4f
     val horizontalPadF = 5f
     val slotStepF = collapsedWidthF + spacingF
-    val totalIslandWidthDp = (
-            horizontalPadF * 2f +
-                    tabCount * collapsedWidthF +
-                    expandedExtraWidthF +
-                    (tabCount - 1) * spacingF
-            ).dp
+    val totalIslandWidthDp = calculateOneUIFloatingIslandWidth(tabCount)
 
     val slotStepPx = with(density) { slotStepF.dp.toPx() }
     var accumulatedDeltaX by remember { mutableFloatStateOf(0f) }
@@ -543,29 +689,33 @@ fun OneUIFloatingIsland(
     )
 
     val cursorOffsetPx = with(density) { cursorOffset.toPx() }
+    val currentOnDragStart by rememberUpdatedState(onDragStart)
+    val currentOnDragDelta by rememberUpdatedState(onDragDelta)
+    val currentOnDragEnd by rememberUpdatedState(onDragEnd)
+    val currentOnDragCancel by rememberUpdatedState(onDragCancel)
 
     Box(
         modifier = Modifier
             .height(54.dp)
             .width(totalIslandWidthDp)
-            .pointerInput(tabCount) {
+            .pointerInput(tabCount, slotStepPx) {
                 detectDragGesturesAfterLongPress(
                     onDragStart = {
                         accumulatedDeltaX = 0f
-                        onDragStart()
+                        currentOnDragStart()
                     },
                     onDrag = { change, dragAmount ->
                         change.consume()
                         accumulatedDeltaX += dragAmount.x
                         val deltaPages = accumulatedDeltaX / slotStepPx
-                        onDragDelta(deltaPages)
+                        currentOnDragDelta(deltaPages)
                     },
                     onDragEnd = {
-                        onDragEnd()
+                        currentOnDragEnd()
                         accumulatedDeltaX = 0f
                     },
                     onDragCancel = {
-                        onDragCancel()
+                        currentOnDragCancel()
                         accumulatedDeltaX = 0f
                     }
                 )
@@ -614,6 +764,177 @@ fun OneUIFloatingIsland(
                         unselectedIcon = unselectedIcon,
                         onClick = { onTabSelected(index, tab) }
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun OneUIVerticalFloatingIsland(
+    tabs: List<IslandTabType>,
+    currentPosition: Float,
+    isDraggingCursor: Boolean,
+    onTabSelected: (Int, IslandTabType) -> Unit,
+    onDragStart: () -> Unit,
+    onDragDelta: (Float) -> Unit,
+    onDragEnd: () -> Unit,
+    onDragCancel: () -> Unit
+) {
+    val colors = LocalOneUIColors.current
+    val density = LocalDensity.current
+
+    val tabCount = tabs.size.coerceIn(2, MAX_ISLAND_TABS)
+    val collapsedHeightF = when {
+        tabCount <= 3 -> 44f
+        tabCount == 4 -> 40f
+        else -> 36f
+    }
+    val expandedExtraHeightF = when {
+        tabCount <= 3 -> 16f
+        tabCount == 4 -> 14f
+        else -> 12f
+    }
+    val spacingF = 4f
+    val verticalPadF = 5f
+    val slotStepF = collapsedHeightF + spacingF
+    val totalIslandHeightDp = (
+            (verticalPadF * 2) +
+                    (tabCount * collapsedHeightF) +
+                    expandedExtraHeightF +
+                    ((tabCount - 1) * spacingF)
+            ).dp
+
+    val slotStepPx = with(density) { slotStepF.dp.toPx() }
+    var accumulatedDeltaY by remember { mutableFloatStateOf(0f) }
+
+    val safePos = currentPosition.coerceIn(0f, (tabCount - 1).toFloat())
+    val fraction = (safePos - safePos.toInt()).coerceIn(0f, 1f)
+    val stretch = (sin(fraction * Math.PI.toFloat()) * 8f).coerceAtLeast(0f)
+    val cursorHeight = (collapsedHeightF + expandedExtraHeightF + stretch).dp
+    val cursorOffset = ((safePos * slotStepF) - (stretch / 2f)).dp
+
+    val cursorColor = if (colors.isDark) Color(0xFF282D37) else Color(0xFFE5E8EF)
+
+    val cursorScale by animateFloatAsState(
+        targetValue = if (isDraggingCursor) 1.05f else 1.0f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "verticalCursorScaleAnim"
+    )
+
+    val cursorOffsetPx = with(density) { cursorOffset.toPx() }
+    val currentOnDragStart by rememberUpdatedState(onDragStart)
+    val currentOnDragDelta by rememberUpdatedState(onDragDelta)
+    val currentOnDragEnd by rememberUpdatedState(onDragEnd)
+    val currentOnDragCancel by rememberUpdatedState(onDragCancel)
+
+    Box(
+        modifier = Modifier
+            .width(54.dp)
+            .height(totalIslandHeightDp)
+            .pointerInput(tabCount, slotStepPx) {
+                detectDragGesturesAfterLongPress(
+                    onDragStart = {
+                        accumulatedDeltaY = 0f
+                        currentOnDragStart()
+                    },
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        accumulatedDeltaY += dragAmount.y
+                        val deltaPages = accumulatedDeltaY / slotStepPx
+                        currentOnDragDelta(deltaPages)
+                    },
+                    onDragEnd = {
+                        currentOnDragEnd()
+                        accumulatedDeltaY = 0f
+                    },
+                    onDragCancel = {
+                        currentOnDragCancel()
+                        accumulatedDeltaY = 0f
+                    }
+                )
+            },
+        contentAlignment = Alignment.TopCenter
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 4.dp, vertical = verticalPadF.dp),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            Box(
+                modifier = Modifier
+                    .graphicsLayer {
+                        translationY = cursorOffsetPx
+                        scaleX = cursorScale
+                        scaleY = cursorScale
+                    }
+                    .height(cursorHeight)
+                    .fillMaxWidth()
+                    .clip(CircleShape)
+                    .background(cursorColor)
+                    .border(
+                        width = if (isDraggingCursor) 1.dp else 0.5.dp,
+                        color = if (isDraggingCursor) colors.accent else colors.cardBorder,
+                        shape = CircleShape
+                    )
+            )
+
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(spacingF.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                tabs.forEachIndexed { index, tab ->
+                    val selectionWeight = (1.0f - abs(safePos - index.toFloat())).coerceIn(0f, 1f)
+                    val tabHeight = (collapsedHeightF + expandedExtraHeightF * selectionWeight).dp
+                    val (selectedIcon, unselectedIcon) = getIslandTabIcons(tab)
+                    val interactionSource = remember { MutableInteractionSource() }
+                    val iconColor = androidx.compose.ui.graphics.lerp(
+                        colors.textSecondary,
+                        colors.textPrimary,
+                        selectionWeight
+                    )
+
+                    Box(
+                        modifier = Modifier
+                            .height(tabHeight)
+                            .fillMaxWidth()
+                            .clip(CircleShape)
+                            .clickable(
+                                interactionSource = interactionSource,
+                                indication = null,
+                                onClick = { onTabSelected(index, tab) }
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = if (selectionWeight > 0.5f) selectedIcon else unselectedIcon,
+                                contentDescription = tab.label,
+                                tint = iconColor,
+                                modifier = Modifier.size((18.5f + 1.5f * selectionWeight).dp)
+                            )
+                            if (selectionWeight > 0.25f) {
+                                val textAlpha = ((selectionWeight - 0.25f) / 0.75f).coerceIn(0f, 1f)
+                                Text(
+                                    text = tab.label,
+                                    color = colors.textPrimary.copy(alpha = textAlpha),
+                                    fontSize = 8.5.sp,
+                                    lineHeight = 9.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier
+                                        .padding(horizontal = 2.dp)
+                                        .basicMarquee()
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -821,20 +1142,42 @@ fun HomeScreen(
     val currentTab = islandTabs.getOrNull(pagerState.currentPage) ?: IslandTabType.HOME
     var isShowingSettings by remember { mutableStateOf(false) }
     var isReminderPopupOpen by remember { mutableStateOf(false) }
+    var openNewReminderDirectly by remember { mutableStateOf(false) }
+    var showHomePageManagerDialog by remember { mutableStateOf(false) }
+    var requestedHomePageJump by remember { mutableStateOf<Int?>(null) }
 
     // Stato per quando l'Armadio non è nell'isola ma viene aperto come funzione dentro "Funzioni"
     var isWardrobeOpenedAsSubFunction by remember { mutableStateOf(false) }
-    var isWardrobeFunctionInfoOpen by remember { mutableStateOf(false) }
-
-    LaunchedEffect(isWardrobeOpenedAsSubFunction) {
-        if (!isWardrobeOpenedAsSubFunction) {
-            isWardrobeFunctionInfoOpen = false
-        }
-    }
 
     val homeScrollState = rememberScrollState()
     var homeScrollToTopTrigger by remember { mutableIntStateOf(0) }
     var wardrobeScrollToTopTrigger by remember { mutableIntStateOf(0) }
+    val calendarDockedController = remember { CalendarDockedController() }
+    val moveDockedController = remember { MoveDockedController() }
+    val laundryDockedController = remember { MoveDockedController() }
+    val tripDockedController = remember { TripDockedController() }
+    val transfersDockedController = remember { TransfersDockedController() }
+    val toolsDockedController = remember { ToolsDockedController() }
+
+    LaunchedEffect(currentTab) {
+        if (currentTab != IslandTabType.CALENDAR && calendarDockedController.isDayEventsPanelExpanded) {
+            calendarDockedController.isWeekViewOnly = false
+            calendarDockedController.syncMonthOnCollapseTrigger++
+            calendarDockedController.isDayEventsPanelExpanded = false
+        }
+        if (currentTab != IslandTabType.MOVE && moveDockedController.isSearchActive) {
+            moveDockedController.isSearchActive = false
+        }
+        if (currentTab != IslandTabType.LAUNDRY && laundryDockedController.isSearchActive) {
+            laundryDockedController.isSearchActive = false
+        }
+        if (currentTab != IslandTabType.TRIP && tripDockedController.isSearchActive) {
+            tripDockedController.isSearchActive = false
+        }
+        if (currentTab != IslandTabType.TOOLS && toolsDockedController.isEditMode) {
+            toolsDockedController.toggleEditModeTrigger++
+        }
+    }
 
     // Se riduci il numero di schede nell'isola, evita che il pager resti fuori range
     LaunchedEffect(islandTabs.size) {
@@ -860,10 +1203,11 @@ fun HomeScreen(
 
     val currentDisplayPosition by remember {
         derivedStateOf {
+            val maxPos = (islandTabs.size - 1).coerceAtLeast(1).toFloat()
             if (isDraggingCursor) {
-                islandDragPosition
+                islandDragPosition.coerceIn(0f, maxPos)
             } else {
-                (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, maxPageIndex.toFloat())
+                (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, maxPos)
             }
         }
     }
@@ -962,6 +1306,14 @@ fun HomeScreen(
     var wardrobeFilterTags by remember { mutableStateOf<Set<String>>(emptySet()) }
     var targetWardrobeCloset by remember { mutableStateOf<String?>(null) }
 
+    LaunchedEffect(isWardrobeOpenedAsSubFunction) {
+        if (!isWardrobeOpenedAsSubFunction && currentTab != IslandTabType.WARDROBE) {
+            isWardrobeSearchActive = false
+            wardrobeSearchQuery = ""
+            wardrobeFilterTags = emptySet()
+        }
+    }
+
     val selectedItemIds = remember { mutableStateListOf<String>() }
     val selectedItemQuantities = remember { mutableStateMapOf<String, Int>() }
     var onRequestCreateFolder by remember { mutableStateOf(false) }
@@ -1045,12 +1397,20 @@ fun HomeScreen(
     val homeWidgets = viewModel.homeWidgets.toList()
 
     val isInFunctionsGridSubScreen = (currentTab == IslandTabType.FUNCTIONS && isFunctionsSubScreenActive)
+    val isViewingWardrobeAsSubFunction = currentTab == IslandTabType.FUNCTIONS &&
+            isWardrobeOpenedAsSubFunction &&
+            !islandTabs.contains(IslandTabType.WARDROBE)
+
+    LaunchedEffect(isViewingWardrobeAsSubFunction) {
+        if (isViewingWardrobeAsSubFunction) {
+            isTopMenuOpen = false
+        }
+    }
 
     val shouldInterceptBack = !isInFunctionsGridSubScreen && (
             showHomeOptionsDialog ||
             isCameraActive ||
                     showDeleteSelectedConfirmDialog ||
-                    isWardrobeFunctionInfoOpen ||
                     isItemEditAddMenuOpen ||
                     isFunctionOptionsMenuOpen ||
                     isFavoriteIslandOpen ||
@@ -1058,6 +1418,7 @@ fun HomeScreen(
                     isItemEditMode ||
                     isFunctionEditMode ||
                     isEditMode ||
+                    toolsDockedController.isEditMode ||
                     isShowingSettings ||
                     isWardrobeSearchActive ||
                     isWardrobeOpenedAsSubFunction ||
@@ -1069,7 +1430,6 @@ fun HomeScreen(
         when {
             showHomeOptionsDialog -> showHomeOptionsDialog = false
             isCameraActive -> isCameraActive = false
-            isWardrobeFunctionInfoOpen -> isWardrobeFunctionInfoOpen = false
             showDeleteSelectedConfirmDialog -> showDeleteSelectedConfirmDialog = false
             isItemEditAddMenuOpen -> isItemEditAddMenuOpen = false
             isFunctionOptionsMenuOpen -> isFunctionOptionsMenuOpen = false
@@ -1109,6 +1469,9 @@ fun HomeScreen(
                     isEditMode = false
                 }
             }
+            toolsDockedController.isEditMode -> {
+                toolsDockedController.toggleEditModeTrigger++
+            }
             isShowingSettings -> isShowingSettings = false
             isWardrobeOpenedAsSubFunction -> {
                 isWardrobeOpenedAsSubFunction = false
@@ -1128,7 +1491,17 @@ fun HomeScreen(
         }
     }
 
-    CompositionLocalProvider(LocalOneUIColors provides themeColors) {
+    val adaptive = rememberAdaptiveLayoutInfo(
+        landscapeEnabled = viewModel.landscapeViewEnabled,
+        tabletEnabled = viewModel.tabletViewEnabled
+    )
+
+    CompositionLocalProvider(
+        LocalOneUIColors provides themeColors,
+        LocalWheelHapticsEnabled provides viewModel.wheelHapticsEnabled,
+        LocalWheelHapticIntensity provides viewModel.wheelHapticIntensity,
+        LocalAdaptiveLayoutInfo provides adaptive
+    ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -1183,47 +1556,104 @@ fun HomeScreen(
                 )
             }
 
-            if (isShowingSettings) {
-                SettingsScreen(
-                    currentTheme = currentTheme,
-                    onThemeChange = { newTheme -> viewModel.setTheme(newTheme) },
-                    currentAccentColor = effectiveAccent,
-                    isCustomAccent = (viewModel.customAccentColor != null),
-                    onAccentColorChange = { newColor -> viewModel.setCustomAccentColor(newColor) },
-                    onResetAccentColor = { viewModel.resetCustomAccentColor() },
-                    useDistinctFunctionColors = viewModel.useDistinctFunctionColors,
-                    onToggleDistinctFunctionColors = { viewModel.setDistinctFunctionColors(it) },
-                    notificationsSoundEnabled = viewModel.notificationsSoundEnabled,
-                    onToggleNotificationsSound = { viewModel.setNotificationsSound(it) },
-                    notificationsVibrationEnabled = viewModel.notificationsVibrationEnabled,
-                    onToggleNotificationsVibration = { viewModel.setNotificationsVibration(it) },
-                    autoCheckUpdatesOnStartup = viewModel.autoCheckUpdatesOnStartup,
-                    onToggleAutoCheckUpdates = { viewModel.updateAutoCheckUpdatesOnStartup(it) },
-                    islandTabs = viewModel.islandTabs,
-                    onSaveIslandTabs = { viewModel.updateIslandTabs(it) },
-                    favoriteShortcuts = viewModel.favoriteShortcuts,
-                    onSaveFavoriteShortcuts = { viewModel.updateFavoriteShortcuts(it) },
-                    closetSwipeChangeEnabled = viewModel.isClosetSwipeChangeEnabled,
-                    onToggleClosetSwipeChange = { viewModel.updateClosetSwipeChangeEnabled(it) },
-                    closetSwipeDirection = viewModel.closetSwipeDirection,
-                    onSelectClosetSwipeDirection = { viewModel.updateClosetSwipeDirection(it) },
-                    onOpenReleaseNotes = { viewModel.openReleaseNotesManually() },
-                    onClearAllData = { viewModel.clearAllData() },
-                    onResetSettings = { viewModel.resetSettingsToDefault() },
-                    onBack = { isShowingSettings = false }
-                )
-            } else {
-                HorizontalPager(
-                    state = pagerState,
-                    modifier = Modifier.fillMaxSize(),
-                    beyondViewportPageCount = 1,
-                    userScrollEnabled = !isAnyEditModeActive &&
-                            !isCameraActive &&
-                            !isWardrobeSearchActive &&
-                            !isInFunctionsGridSubScreen &&
-                            !isWardrobeOpenedAsSubFunction &&
-                            !isDraggingCursor
-                ) { page ->
+            AnimatedContent(
+                targetState = isShowingSettings,
+                transitionSpec = {
+                    val easing = androidx.compose.animation.core.FastOutSlowInEasing
+                    if (targetState) {
+                        (slideInHorizontally(tween(300, easing = easing)) { width -> width / 4 } +
+                                fadeIn(tween(280, easing = easing)) +
+                                scaleIn(
+                                    initialScale = 0.96f,
+                                    animationSpec = tween(300, easing = easing)
+                                ))
+                            .togetherWith(
+                                slideOutHorizontally(tween(240, easing = easing)) { width -> -width / 6 } +
+                                        fadeOut(tween(200, easing = easing)) +
+                                        scaleOut(
+                                            targetScale = 0.96f,
+                                            animationSpec = tween(240, easing = easing)
+                                        )
+                            )
+                    } else {
+                        (slideInHorizontally(tween(300, easing = easing)) { width -> -width / 6 } +
+                                fadeIn(tween(260, easing = easing)) +
+                                scaleIn(
+                                    initialScale = 0.96f,
+                                    animationSpec = tween(300, easing = easing)
+                                ))
+                            .togetherWith(
+                                slideOutHorizontally(tween(260, easing = easing)) { width -> width / 3 } +
+                                        fadeOut(tween(220, easing = easing)) +
+                                        scaleOut(
+                                            targetScale = 0.96f,
+                                            animationSpec = tween(260, easing = easing)
+                                        )
+                            )
+                    }
+                },
+                label = "SettingsScreenTransition",
+                modifier = Modifier.fillMaxSize()
+            ) { showingSettings ->
+                if (showingSettings) {
+                    SettingsScreen(
+                        currentTheme = currentTheme,
+                        onThemeChange = { newTheme -> viewModel.setTheme(newTheme) },
+                        currentAccentColor = effectiveAccent,
+                        isCustomAccent = (viewModel.customAccentColor != null),
+                        onAccentColorChange = { newColor -> viewModel.setCustomAccentColor(newColor) },
+                        onResetAccentColor = { viewModel.resetCustomAccentColor() },
+                        useDistinctFunctionColors = viewModel.useDistinctFunctionColors,
+                        onToggleDistinctFunctionColors = { viewModel.setDistinctFunctionColors(it) },
+                        notificationsSoundEnabled = viewModel.notificationsSoundEnabled,
+                        onToggleNotificationsSound = { viewModel.setNotificationsSound(it) },
+                        notificationsVibrationEnabled = viewModel.notificationsVibrationEnabled,
+                        onToggleNotificationsVibration = { viewModel.setNotificationsVibration(it) },
+                        autoCheckUpdatesOnStartup = viewModel.autoCheckUpdatesOnStartup,
+                        onToggleAutoCheckUpdates = { viewModel.updateAutoCheckUpdatesOnStartup(it) },
+                        islandTabs = viewModel.islandTabs,
+                        onSaveIslandTabs = { viewModel.updateIslandTabs(it) },
+                        favoriteShortcuts = viewModel.favoriteShortcuts,
+                        onSaveFavoriteShortcuts = { viewModel.updateFavoriteShortcuts(it) },
+                        closetSwipeChangeEnabled = viewModel.isClosetSwipeChangeEnabled,
+                        onToggleClosetSwipeChange = { viewModel.updateClosetSwipeChangeEnabled(it) },
+                        closetSwipeDirection = viewModel.closetSwipeDirection,
+                        onSelectClosetSwipeDirection = { viewModel.updateClosetSwipeDirection(it) },
+                        wheelHapticsEnabled = viewModel.wheelHapticsEnabled,
+                        onToggleWheelHaptics = { viewModel.updateWheelHapticsEnabled(it) },
+                        wheelHapticIntensity = viewModel.wheelHapticIntensity,
+                        onWheelHapticIntensityChange = { viewModel.updateWheelHapticIntensity(it) },
+                        landscapeViewEnabled = viewModel.landscapeViewEnabled,
+                        onToggleLandscapeView = { viewModel.updateLandscapeViewEnabled(it) },
+                        tabletViewEnabled = viewModel.tabletViewEnabled,
+                        onToggleTabletView = { viewModel.updateTabletViewEnabled(it) },
+                        onExportBackup = { uri -> viewModel.exportBackup(uri, appVersionName) },
+                        onInspectBackup = { uri -> viewModel.inspectBackup(uri) },
+                        onRestoreBackup = { uri -> viewModel.restoreBackup(uri) },
+                        onOpenReleaseNotes = { viewModel.openReleaseNotesManually() },
+                        onClearAllData = { viewModel.clearAllData() },
+                        onResetSettings = { viewModel.resetSettingsToDefault() },
+                        onBack = { isShowingSettings = false }
+                    )
+                } else {
+                    val pagerRightPadding = if (adaptive.isWideLayout && !isCameraActive && !isInFunctionsGridSubScreen) {
+                        adaptive.rightIslandReservedPadding
+                    } else {
+                        0.dp
+                    }
+                    HorizontalPager(
+                        state = pagerState,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(end = pagerRightPadding),
+                        beyondViewportPageCount = 1,
+                        userScrollEnabled = !isAnyEditModeActive &&
+                                !isCameraActive &&
+                                !isWardrobeSearchActive &&
+                                !isInFunctionsGridSubScreen &&
+                                !isWardrobeOpenedAsSubFunction &&
+                                !isDraggingCursor
+                    ) { page ->
                     val tabForPage = islandTabs.getOrNull(page) ?: IslandTabType.HOME
 
                     when (tabForPage) {
@@ -1234,12 +1664,37 @@ fun HomeScreen(
                             AnimatedContent(
                                 targetState = showWardrobeAsSub,
                                 transitionSpec = {
+                                    val easing = androidx.compose.animation.core.FastOutSlowInEasing
                                     if (targetState) {
-                                        (fadeIn(animationSpec = tween(220, delayMillis = 30)) + scaleIn(initialScale = 0.96f, animationSpec = spring(stiffness = Spring.StiffnessMediumLow)))
-                                            .togetherWith(fadeOut(animationSpec = tween(150)) + scaleOut(targetScale = 0.96f))
+                                        (slideInHorizontally(tween(300, easing = easing)) { width -> width / 4 } +
+                                                fadeIn(tween(280, easing = easing)) +
+                                                scaleIn(
+                                                    initialScale = 0.96f,
+                                                    animationSpec = tween(300, easing = easing)
+                                                ))
+                                            .togetherWith(
+                                                slideOutHorizontally(tween(240, easing = easing)) { width -> -width / 6 } +
+                                                        fadeOut(tween(200, easing = easing)) +
+                                                        scaleOut(
+                                                            targetScale = 0.96f,
+                                                            animationSpec = tween(240, easing = easing)
+                                                        )
+                                            )
                                     } else {
-                                        (fadeIn(animationSpec = tween(200)) + scaleIn(initialScale = 0.96f))
-                                            .togetherWith(fadeOut(animationSpec = tween(160)) + scaleOut(targetScale = 0.96f))
+                                        (slideInHorizontally(tween(300, easing = easing)) { width -> -width / 6 } +
+                                                fadeIn(tween(260, easing = easing)) +
+                                                scaleIn(
+                                                    initialScale = 0.96f,
+                                                    animationSpec = tween(300, easing = easing)
+                                                ))
+                                            .togetherWith(
+                                                slideOutHorizontally(tween(260, easing = easing)) { width -> width / 3 } +
+                                                        fadeOut(tween(220, easing = easing)) +
+                                                        scaleOut(
+                                                            targetScale = 0.96f,
+                                                            animationSpec = tween(260, easing = easing)
+                                                        )
+                                            )
                                     }
                                 },
                                 label = "functionsWardrobeTransition",
@@ -1247,102 +1702,112 @@ fun HomeScreen(
                             ) { isWardrobeActive ->
                                 if (isWardrobeActive) {
                                     Box(modifier = Modifier.fillMaxSize()) {
-                                        Column(modifier = Modifier.fillMaxSize()) {
-                                            // Barra di ritorno alla schermata Funzioni
-                                            if (!isItemEditMode && !isCameraActive) {
-                                                Row(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 2.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.SpaceBetween
-                                                ) {
-                                                    Surface(
-                                                        shape = CircleShape,
-                                                        color = themeColors.surfaceSecondary,
-                                                        border = BorderStroke(0.5.dp, themeColors.cardBorder),
-                                                        tonalElevation = 4.dp,
-                                                        shadowElevation = 4.dp,
-                                                        modifier = Modifier.clickable {
-                                                            isWardrobeOpenedAsSubFunction = false
-                                                        }
-                                                    ) {
-                                                        Row(
-                                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                                            verticalAlignment = Alignment.CenterVertically,
-                                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                                        ) {
-                                                            Icon(
-                                                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                                                contentDescription = "Torna a Funzioni",
-                                                                tint = themeColors.accent,
-                                                                modifier = Modifier.size(16.dp)
-                                                            )
-                                                            Text(
-                                                                text = "Funzioni",
-                                                                fontSize = 12.sp,
-                                                                fontWeight = FontWeight.Bold,
-                                                                color = themeColors.textPrimary
-                                                            )
-                                                        }
-                                                    }
+                                        WardrobeScreen(
+                                            viewModel = viewModel,
+                                            showAddItemSheet = showAddClothingSheet,
+                                            onDismissAddItemSheet = { showAddClothingSheet = false },
+                                            showManageClosetsDialog = showManageClosetsDialog,
+                                            onDismissManageClosets = { showManageClosetsDialog = false },
+                                            onOpenManageClosets = { showManageClosetsDialog = true },
+                                            showManageTagsDialog = showManageTagsDialog,
+                                            onDismissManageTags = { showManageTagsDialog = false },
+                                            isItemEditMode = isItemEditMode,
+                                            onEnterItemEditMode = { isItemEditMode = true },
+                                            onExitItemEditMode = {
+                                                selectedItemIds.clear()
+                                                selectedItemQuantities.clear()
+                                                isItemEditMode = false
+                                            },
+                                            selectedItemIds = selectedItemIds,
+                                            selectedItemQuantities = selectedItemQuantities,
+                                            triggerCreateFolder = onRequestCreateFolder,
+                                            onFolderDialogConsumed = { onRequestCreateFolder = false },
+                                            triggerMoveItems = onRequestMoveItems,
+                                            onMoveDialogConsumed = { onRequestMoveItems = false },
+                                            onCameraActiveChange = { active: Boolean -> isCameraActive = active },
+                                            isSearchActive = isWardrobeSearchActive,
+                                            onSearchActiveChange = { isWardrobeSearchActive = it },
+                                            targetWardrobeCloset = targetWardrobeCloset,
+                                            onTargetWardrobeClosetConsumed = { targetWardrobeCloset = null },
+                                            searchQuery = wardrobeSearchQuery,
+                                            filterTags = wardrobeFilterTags,
+                                            scrollToTopTrigger = wardrobeScrollToTopTrigger,
+                                            onBack = { isWardrobeOpenedAsSubFunction = false }
+                                        )
 
-                                                    FunctionInfoButtonWithPopup(
-                                                        title = "Armadio",
-                                                        description = "Organizza, cerca e visualizza tutti i tuoi capi per armadio e cartelle",
-                                                        accentColor = if (viewModel.useDistinctFunctionColors) Color(0xFF14B8A6) else themeColors.accent,
-                                                        isOpen = isWardrobeFunctionInfoOpen,
-                                                        onToggleOpen = { isWardrobeFunctionInfoOpen = !isWardrobeFunctionInfoOpen },
-                                                        buttonSize = 34.dp
-                                                    )
+                                        val wardrobeFunctionAccent = if (viewModel.useDistinctFunctionColors) {
+                                            Color(0xFF14B8A6)
+                                        } else {
+                                            themeColors.accent
+                                        }
+                                        val searchIconRotation by animateFloatAsState(
+                                            targetValue = if (isWardrobeSearchActive) 90f else 0f,
+                                            animationSpec = spring(
+                                                dampingRatio = Spring.DampingRatioMediumBouncy,
+                                                stiffness = Spring.StiffnessMediumLow
+                                            ),
+                                            label = "wardrobeSubFunctionSearchRotation"
+                                        )
+
+                                        AnimatedVisibility(
+                                            visible = !isItemEditMode && !isCameraActive,
+                                            enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.85f),
+                                            exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.85f),
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(end = 20.dp, top = 20.dp)
+                                                .zIndex(30f)
+                                        ) {
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = themeColors.surfaceSecondary,
+                                                border = BorderStroke(0.5.dp, themeColors.cardBorder),
+                                                tonalElevation = 4.dp,
+                                                shadowElevation = 6.dp,
+                                                modifier = Modifier.size(36.dp)
+                                            ) {
+                                                IconButton(
+                                                    onClick = {
+                                                        if (isWardrobeSearchActive) {
+                                                            isWardrobeSearchActive = false
+                                                            wardrobeSearchQuery = ""
+                                                            wardrobeFilterTags = emptySet()
+                                                        } else {
+                                                            isWardrobeSearchActive = true
+                                                        }
+                                                    },
+                                                    modifier = Modifier.fillMaxSize()
+                                                ) {
+                                                    AnimatedContent(
+                                                        targetState = isWardrobeSearchActive,
+                                                        transitionSpec = {
+                                                            (fadeIn(tween(200, delayMillis = 40)) + scaleIn(
+                                                                initialScale = 0.45f,
+                                                                animationSpec = spring(
+                                                                    dampingRatio = Spring.DampingRatioLowBouncy,
+                                                                    stiffness = Spring.StiffnessMedium
+                                                                )
+                                                            )) togetherWith (fadeOut(tween(130)) + scaleOut(targetScale = 0.45f))
+                                                        },
+                                                        label = "wardrobeSubFunctionSearchIconMorph"
+                                                    ) { searchActive ->
+                                                        Icon(
+                                                            imageVector = if (searchActive) Icons.Default.Close else Icons.Default.Search,
+                                                            contentDescription = if (searchActive) "Chiudi ricerca" else "Cerca",
+                                                            tint = wardrobeFunctionAccent,
+                                                            modifier = Modifier
+                                                                .size(19.dp)
+                                                                .graphicsLayer {
+                                                                    rotationZ = if (searchActive) {
+                                                                        searchIconRotation - 90f
+                                                                    } else {
+                                                                        searchIconRotation
+                                                                    }
+                                                                }
+                                                        )
+                                                    }
                                                 }
                                             }
-
-                                            Box(modifier = Modifier.weight(1f)) {
-                                                WardrobeScreen(
-                                                    viewModel = viewModel,
-                                                    showAddItemSheet = showAddClothingSheet,
-                                                    onDismissAddItemSheet = { showAddClothingSheet = false },
-                                                    showManageClosetsDialog = showManageClosetsDialog,
-                                                    onDismissManageClosets = { showManageClosetsDialog = false },
-                                                    onOpenManageClosets = { showManageClosetsDialog = true },
-                                                    showManageTagsDialog = showManageTagsDialog,
-                                                    onDismissManageTags = { showManageTagsDialog = false },
-                                                    isItemEditMode = isItemEditMode,
-                                                    onEnterItemEditMode = { isItemEditMode = true },
-                                                    onExitItemEditMode = {
-                                                        selectedItemIds.clear()
-                                                        selectedItemQuantities.clear()
-                                                        isItemEditMode = false
-                                                    },
-                                                    selectedItemIds = selectedItemIds,
-                                                    selectedItemQuantities = selectedItemQuantities,
-                                                    triggerCreateFolder = onRequestCreateFolder,
-                                                    onFolderDialogConsumed = { onRequestCreateFolder = false },
-                                                    triggerMoveItems = onRequestMoveItems,
-                                                    onMoveDialogConsumed = { onRequestMoveItems = false },
-                                                    onCameraActiveChange = { active: Boolean -> isCameraActive = active },
-                                                    isSearchActive = isWardrobeSearchActive,
-                                                    onSearchActiveChange = { isWardrobeSearchActive = it },
-                                                    targetWardrobeCloset = targetWardrobeCloset,
-                                                    onTargetWardrobeClosetConsumed = { targetWardrobeCloset = null },
-                                                    searchQuery = wardrobeSearchQuery,
-                                                    filterTags = wardrobeFilterTags,
-                                                    scrollToTopTrigger = wardrobeScrollToTopTrigger
-                                                )
-                                            }
-                                        }
-
-                                        if (isWardrobeFunctionInfoOpen) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .zIndex(28f)
-                                                    .clickable(
-                                                        interactionSource = remember { MutableInteractionSource() },
-                                                        indication = null
-                                                    ) { isWardrobeFunctionInfoOpen = false }
-                                            )
                                         }
                                     }
                                 } else {
@@ -1402,6 +1867,9 @@ fun HomeScreen(
                                 onEnterEditMode = { isEditMode = true },
                                 scrollState = homeScrollState,
                                 scrollToTopTrigger = homeScrollToTopTrigger,
+                                requestedPageJump = requestedHomePageJump,
+                                onJumpToPageConsumed = { requestedHomePageJump = null },
+                                onOpenPageManager = { showHomePageManagerDialog = true },
                                 onPageChanged = { page -> currentHomePagerPage = page },
                                 onRemoveWidget = { widgetId: String -> viewModel.removeWidget(widgetId) },
                                 onMoveWidget = { fromIdx: Int, toIdx: Int -> viewModel.moveWidget(fromIdx, toIdx) },
@@ -1414,13 +1882,16 @@ fun HomeScreen(
                                 onWidgetClick = { widget ->
                                     if (!isEditMode) {
                                         when (widget.type) {
+                                            WidgetType.CALENDAR_ADD_EVENT_1X1,
+                                            WidgetType.CALENDAR_ADD_EVENT_1X2 -> {
+                                                viewModel.pendingOpenNewCalendarEvent = true
+                                                navigateToTabOrFunction(IslandTabType.CALENDAR)
+                                            }
                                             WidgetType.CALENDAR_TODAY_1X1,
                                             WidgetType.CALENDAR_TODAY_2X1,
                                             WidgetType.CALENDAR_TODAY_2X2,
                                             WidgetType.CALENDAR_MONTH_2X2,
                                             WidgetType.CALENDAR_AGENDA_4X2,
-                                            WidgetType.CALENDAR_ADD_EVENT_1X1,
-                                            WidgetType.CALENDAR_ADD_EVENT_1X2,
                                             WidgetType.FUNCTION_CALENDAR_1X1 -> {
                                                 navigateToTabOrFunction(IslandTabType.CALENDAR)
                                             }
@@ -1509,35 +1980,68 @@ fun HomeScreen(
                         // Qualsiasi altra funzione posizionata direttamente come scheda nell'isola inferiore
                         else -> {
                             when (tabForPage) {
-                                IslandTabType.CALENDAR -> CalendarScreen(viewModel = viewModel, onBack = {})
-                                IslandTabType.CLOSET_PHOTOS -> ClosetPhotosScreen(viewModel = viewModel, onBack = {})
-                                IslandTabType.MOVE -> MoveClothingScreen(viewModel = viewModel, isLaundryMode = false, onBack = {})
-                                IslandTabType.LAUNDRY -> MoveClothingScreen(viewModel = viewModel, isLaundryMode = true, onBack = {})
-                                IslandTabType.TRIP -> TripScreen(viewModel = viewModel, onBack = {})
+                                IslandTabType.CALENDAR -> CalendarScreen(
+                                    viewModel = viewModel,
+                                    onBack = null,
+                                    dockedController = calendarDockedController
+                                )
+                                IslandTabType.CLOSET_PHOTOS -> ClosetPhotosScreen(viewModel = viewModel, onBack = null)
+                                IslandTabType.MOVE -> MoveClothingScreen(
+                                    viewModel = viewModel,
+                                    isLaundryMode = false,
+                                    onBack = null,
+                                    dockedController = moveDockedController
+                                )
+                                IslandTabType.LAUNDRY -> MoveClothingScreen(
+                                    viewModel = viewModel,
+                                    isLaundryMode = true,
+                                    onBack = null,
+                                    dockedController = laundryDockedController
+                                )
+                                IslandTabType.TRIP -> TripScreen(
+                                    viewModel = viewModel,
+                                    onBack = null,
+                                    dockedController = tripDockedController
+                                )
                                 IslandTabType.TRANSFERS_ACTIVITY -> TransfersActivityScreen(
                                     viewModel = viewModel,
-                                    onBack = {},
+                                    onBack = null,
                                     onNavigateToLaundry = { navigateToTabOrFunction(IslandTabType.LAUNDRY) },
                                     onNavigateToMove = { navigateToTabOrFunction(IslandTabType.MOVE) },
-                                    onNavigateToTrip = { navigateToTabOrFunction(IslandTabType.TRIP) }
+                                    onNavigateToTrip = { navigateToTabOrFunction(IslandTabType.TRIP) },
+                                    dockedController = transfersDockedController
                                 )
-                                IslandTabType.TOOLS -> ToolsScreen(viewModel = viewModel, onBack = {})
+                                IslandTabType.TOOLS -> ToolsScreen(
+                                    viewModel = viewModel,
+                                    onBack = null,
+                                    dockedController = toolsDockedController
+                                )
                                 else -> {}
                             }
                         }
                     }
                 }
             }
+            }
 
             // Top action island in alto a destra
             val showTopActionIsland = !isShowingSettings && !isCameraActive && !isInFunctionsGridSubScreen &&
+                    !isViewingWardrobeAsSubFunction &&
                     !isItemEditMode && !isFunctionEditMode && !isEditMode &&
+                    !(currentTab == IslandTabType.TOOLS && toolsDockedController.isEditMode) &&
                     !(isCurrentlyViewingWardrobe && isWardrobeSearchActive)
 
             AnimatedVisibility(
                 visible = showTopActionIsland,
-                enter = fadeIn(animationSpec = tween(220)),
-                exit = fadeOut(animationSpec = tween(180)),
+                enter = fadeIn(animationSpec = tween(220)) + scaleIn(
+                    initialScale = 0.88f,
+                    transformOrigin = TransformOrigin(1f, 0f),
+                    animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)
+                ),
+                exit = fadeOut(animationSpec = tween(160)) + scaleOut(
+                    targetScale = 0.88f,
+                    transformOrigin = TransformOrigin(1f, 0f)
+                ),
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(end = 20.dp, top = 16.dp)
@@ -1554,8 +2058,13 @@ fun HomeScreen(
                                 wardrobeFilterTags = emptySet()
                             }
                         },
-                        showTodayButton = false,
+                        showSchoolScheduleButton = false,
+                        schoolAccent = if (viewModel.useDistinctFunctionColors) Color(0xFF388AF6) else themeColors.accent,
+                        onSchoolScheduleClick = { calendarDockedController.requestOpenSchoolScheduleTrigger++ },
+                        showTodayButton = (currentTab == IslandTabType.CALENDAR),
                         todayDayNumber = today.dayOfMonth.toString(),
+                        todayAccent = if (viewModel.useDistinctFunctionColors) Color(0xFF388AF6) else themeColors.accent,
+                        onTodayClick = { calendarDockedController.requestGoToTodayTrigger++ },
                         hasActiveReminders = viewModel.reminders.any { it.isEnabled },
                         onReminderClick = { isReminderPopupOpen = true },
                         isMoreMenuOpen = isTopMenuOpen,
@@ -1581,18 +2090,25 @@ fun HomeScreen(
                         ) + slideOutVertically(targetOffsetY = { -it / 3 }),
                         modifier = Modifier
                             .padding(top = 48.dp)
-                            .width(195.dp)
+                            .width(224.dp)
                     ) {
                         Surface(
-                            shape = RoundedCornerShape(18.dp),
+                            shape = RoundedCornerShape(21.dp),
                             color = themeColors.dialogBackground,
                             border = BorderStroke(0.5.dp, themeColors.cardBorder),
                             tonalElevation = 8.dp,
                             shadowElevation = 16.dp
                         ) {
                             Column(
-                                modifier = Modifier.padding(4.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                modifier = Modifier
+                                    .padding(6.dp)
+                                    .animateContentSize(
+                                        animationSpec = spring(
+                                            dampingRatio = 0.85f,
+                                            stiffness = Spring.StiffnessMediumLow
+                                        )
+                                    ),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
                                 when {
                                     isCurrentlyViewingWardrobe -> {
@@ -1632,19 +2148,6 @@ fun HomeScreen(
                                                 showManageTagsDialog = true
                                             }
                                         )
-                                        HorizontalDivider(
-                                            color = themeColors.cardBorder,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                        )
-                                        TopActionMenuItem(
-                                            icon = Icons.Default.Settings,
-                                            iconTint = themeColors.textSecondary,
-                                            title = "Impostazioni",
-                                            onClick = {
-                                                isTopMenuOpen = false
-                                                isShowingSettings = true
-                                            }
-                                        )
                                     }
 
                                     currentTab == IslandTabType.FUNCTIONS -> {
@@ -1655,28 +2158,6 @@ fun HomeScreen(
                                             onClick = {
                                                 isTopMenuOpen = false
                                                 isFunctionEditMode = true
-                                            }
-                                        )
-                                        TopActionMenuItem(
-                                            icon = Icons.Default.ViewAgenda,
-                                            iconTint = themeColors.accent,
-                                            title = "Gestione schede",
-                                            onClick = {
-                                                isTopMenuOpen = false
-                                                showIslandTabsEditorDialog = true
-                                            }
-                                        )
-                                        HorizontalDivider(
-                                            color = themeColors.cardBorder,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                        )
-                                        TopActionMenuItem(
-                                            icon = Icons.Default.Settings,
-                                            iconTint = themeColors.textSecondary,
-                                            title = "Impostazioni",
-                                            onClick = {
-                                                isTopMenuOpen = false
-                                                isShowingSettings = true
                                             }
                                         )
                                     }
@@ -1700,6 +2181,17 @@ fun HomeScreen(
                                                 isEditMode = !isEditMode
                                             }
                                         )
+                                        if (viewModel.homeLayoutMode == HomeLayoutMode.PAGED) {
+                                            TopActionMenuItem(
+                                                icon = Icons.Outlined.Layers,
+                                                iconTint = themeColors.accent,
+                                                title = "Gestione pagine",
+                                                onClick = {
+                                                    isTopMenuOpen = false
+                                                    showHomePageManagerDialog = true
+                                                }
+                                            )
+                                        }
                                         HorizontalDivider(
                                             color = themeColors.cardBorder,
                                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -1707,48 +2199,244 @@ fun HomeScreen(
                                         TopActionMenuItem(
                                             icon = Icons.Default.Star,
                                             iconTint = themeColors.accent,
-                                            title = "Gestione funzioni preferite",
+                                            title = "Gestione preferiti",
                                             onClick = {
                                                 isTopMenuOpen = false
                                                 showFavoriteEditorDialog = true
                                             }
                                         )
+                                    }
+
+                                    currentTab == IslandTabType.CALENDAR -> {
+                                        val calendarAccent = if (viewModel.useDistinctFunctionColors) Color(0xFF388AF6) else themeColors.accent
                                         TopActionMenuItem(
-                                            icon = Icons.Default.ViewAgenda,
-                                            iconTint = themeColors.accent,
-                                            title = "Gestione schede",
+                                            icon = Icons.Default.School,
+                                            iconTint = calendarAccent,
+                                            title = "Orario settimanale",
                                             onClick = {
                                                 isTopMenuOpen = false
-                                                showIslandTabsEditorDialog = true
+                                                calendarDockedController.requestOpenSchoolScheduleTrigger++
                                             }
                                         )
-                                        HorizontalDivider(
-                                            color = themeColors.cardBorder,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                        )
                                         TopActionMenuItem(
-                                            icon = Icons.Default.Settings,
-                                            iconTint = themeColors.textSecondary,
-                                            title = "Impostazioni",
+                                            icon = Icons.Outlined.Tune,
+                                            iconTint = calendarAccent,
+                                            title = "Opzioni calendario",
                                             onClick = {
                                                 isTopMenuOpen = false
-                                                isShowingSettings = true
+                                                calendarDockedController.requestOpenCalendarOptionsTrigger++
+                                            }
+                                        )
+                                        TopActionMenuItem(
+                                            icon = Icons.Outlined.Delete,
+                                            iconTint = themeColors.textSecondary,
+                                            title = "Cestino eventi",
+                                            onClick = {
+                                                isTopMenuOpen = false
+                                                calendarDockedController.requestOpenTrashTrigger++
                                             }
                                         )
                                     }
 
-                                    else -> {
+                                    currentTab == IslandTabType.CLOSET_PHOTOS -> {
+                                        val photosAccent = if (viewModel.useDistinctFunctionColors) Color(0xFF53B5A2) else themeColors.accent
                                         TopActionMenuItem(
-                                            icon = Icons.Default.Settings,
-                                            iconTint = themeColors.textSecondary,
-                                            title = "Impostazioni",
+                                            icon = Icons.Default.MeetingRoom,
+                                            iconTint = photosAccent,
+                                            title = "Gestione armadi",
                                             onClick = {
                                                 isTopMenuOpen = false
-                                                isShowingSettings = true
+                                                showManageClosetsDialog = true
+                                            }
+                                        )
+                                    }
+
+                                    currentTab == IslandTabType.MOVE -> {
+                                        val moveAccent = if (viewModel.useDistinctFunctionColors) Color(0xFF10B981) else themeColors.accent
+                                        TopActionMenuItem(
+                                            icon = Icons.Outlined.Tune,
+                                            iconTint = moveAccent,
+                                            title = "Opzioni spostamento",
+                                            onClick = {
+                                                isTopMenuOpen = false
+                                                moveDockedController.openCustomizeTrigger++
+                                            }
+                                        )
+                                        TopActionMenuItem(
+                                            icon = Icons.Outlined.History,
+                                            iconTint = themeColors.textSecondary,
+                                            title = "Cronologia",
+                                            onClick = {
+                                                isTopMenuOpen = false
+                                                moveDockedController.openHistoryTrigger++
+                                            }
+                                        )
+                                        if (moveDockedController.selectedCount > 0) {
+                                            TopActionMenuItem(
+                                                icon = Icons.Default.Close,
+                                                iconTint = Color(0xFFE55353),
+                                                title = "Deseleziona tutti",
+                                                onClick = {
+                                                    isTopMenuOpen = false
+                                                    moveDockedController.clearSelectionTrigger++
+                                                }
+                                            )
+                                        }
+                                    }
+
+                                    currentTab == IslandTabType.LAUNDRY -> {
+                                        val laundryAccent = if (viewModel.useDistinctFunctionColors) Color(0xFFEF4444) else themeColors.accent
+                                        TopActionMenuItem(
+                                            icon = Icons.Outlined.Tune,
+                                            iconTint = laundryAccent,
+                                            title = "Opzioni panni",
+                                            onClick = {
+                                                isTopMenuOpen = false
+                                                laundryDockedController.openCustomizeTrigger++
+                                            }
+                                        )
+                                        TopActionMenuItem(
+                                            icon = Icons.Outlined.History,
+                                            iconTint = themeColors.textSecondary,
+                                            title = "Cronologia",
+                                            onClick = {
+                                                isTopMenuOpen = false
+                                                laundryDockedController.openHistoryTrigger++
+                                            }
+                                        )
+                                        if (laundryDockedController.selectedCount > 0) {
+                                            TopActionMenuItem(
+                                                icon = Icons.Default.Close,
+                                                iconTint = Color(0xFFE55353),
+                                                title = "Deseleziona tutti",
+                                                onClick = {
+                                                    isTopMenuOpen = false
+                                                    laundryDockedController.clearSelectionTrigger++
+                                                }
+                                            )
+                                        }
+                                    }
+
+                                    currentTab == IslandTabType.TRIP -> {
+                                        val tripAccent = if (viewModel.useDistinctFunctionColors) Color(0xFF8B5CF6) else themeColors.accent
+                                        TopActionMenuItem(
+                                            icon = Icons.Outlined.Tune,
+                                            iconTint = tripAccent,
+                                            title = "Opzioni viaggio",
+                                            onClick = {
+                                                isTopMenuOpen = false
+                                                tripDockedController.openCustomizeTrigger++
+                                            }
+                                        )
+                                        if (tripDockedController.hasActiveTrip) {
+                                            TopActionMenuItem(
+                                                icon = Icons.Default.Check,
+                                                iconTint = tripAccent,
+                                                title = "Termina viaggio",
+                                                onClick = {
+                                                    isTopMenuOpen = false
+                                                    tripDockedController.finishActiveTripTrigger++
+                                                }
+                                            )
+                                            TopActionMenuItem(
+                                                icon = Icons.Default.Close,
+                                                iconTint = Color(0xFFE55353),
+                                                title = "Annulla viaggio",
+                                                onClick = {
+                                                    isTopMenuOpen = false
+                                                    tripDockedController.cancelActiveTripTrigger++
+                                                }
+                                            )
+                                        } else if (tripDockedController.selectedCount > 0) {
+                                            TopActionMenuItem(
+                                                icon = Icons.Default.Close,
+                                                iconTint = Color(0xFFE55353),
+                                                title = "Deseleziona tutti",
+                                                onClick = {
+                                                    isTopMenuOpen = false
+                                                    tripDockedController.clearSelectionTrigger++
+                                                }
+                                            )
+                                        }
+                                    }
+
+                                    currentTab == IslandTabType.TRANSFERS_ACTIVITY -> {
+                                        val distinct = viewModel.useDistinctFunctionColors
+                                        TopActionMenuItem(
+                                            icon = Icons.Default.SwapHoriz,
+                                            iconTint = if (distinct) Color(0xFF10B981) else themeColors.accent,
+                                            title = "Nuovo spostamento",
+                                            onClick = {
+                                                isTopMenuOpen = false
+                                                navigateToTabOrFunction(IslandTabType.MOVE)
+                                            }
+                                        )
+                                        TopActionMenuItem(
+                                            icon = Icons.Filled.LocalLaundryService,
+                                            iconTint = if (distinct) Color(0xFFEF4444) else themeColors.accent,
+                                            title = "Nuovo bucato",
+                                            onClick = {
+                                                isTopMenuOpen = false
+                                                navigateToTabOrFunction(IslandTabType.LAUNDRY)
+                                            }
+                                        )
+                                        TopActionMenuItem(
+                                            icon = Icons.Filled.Work,
+                                            iconTint = if (distinct) Color(0xFF8B5CF6) else themeColors.accent,
+                                            title = "Nuovo viaggio",
+                                            onClick = {
+                                                isTopMenuOpen = false
+                                                navigateToTabOrFunction(IslandTabType.TRIP)
+                                            }
+                                        )
+                                        if (viewModel.transferHistory.isNotEmpty()) {
+                                            TopActionMenuItem(
+                                                icon = Icons.Outlined.DeleteSweep,
+                                                iconTint = Color(0xFFE55353),
+                                                title = "Svuota cronologia",
+                                                onClick = {
+                                                    isTopMenuOpen = false
+                                                    transfersDockedController.requestClearHistoryTrigger++
+                                                }
+                                            )
+                                        }
+                                    }
+
+                                    currentTab == IslandTabType.TOOLS -> {
+                                        val toolsAccent = if (viewModel.useDistinctFunctionColors) Color(0xFFEAB308) else themeColors.accent
+                                        TopActionMenuItem(
+                                            icon = Icons.Outlined.Edit,
+                                            iconTint = toolsAccent,
+                                            title = "Modifica ordine",
+                                            onClick = {
+                                                isTopMenuOpen = false
+                                                toolsDockedController.toggleEditModeTrigger++
                                             }
                                         )
                                     }
                                 }
+                                TopActionMenuItem(
+                                    icon = Icons.Default.ViewAgenda,
+                                    iconTint = themeColors.accent,
+                                    title = "Gestione schede",
+                                    onClick = {
+                                        isTopMenuOpen = false
+                                        showIslandTabsEditorDialog = true
+                                    }
+                                )
+                                HorizontalDivider(
+                                    color = themeColors.cardBorder,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                                TopActionMenuItem(
+                                    icon = Icons.Default.Settings,
+                                    iconTint = themeColors.textSecondary,
+                                    title = "Impostazioni",
+                                    onClick = {
+                                        isTopMenuOpen = false
+                                        isShowingSettings = true
+                                    }
+                                )
                             }
                         }
                     }
@@ -1757,13 +2445,44 @@ fun HomeScreen(
 
             // Isola di Navigazione inferiore flottante
             if (!isShowingSettings && !isCameraActive && !isInFunctionsGridSubScreen) {
-                val showBottomIsland = !(isCurrentlyViewingWardrobe && isWardrobeSearchActive)
+                val isDockedFunctionSearchActive =
+                    (currentTab == IslandTabType.MOVE && moveDockedController.isSearchActive) ||
+                    (currentTab == IslandTabType.LAUNDRY && laundryDockedController.isSearchActive) ||
+                    (currentTab == IslandTabType.TRIP && tripDockedController.isSearchActive)
+                val showBottomIsland = !(isCurrentlyViewingWardrobe && isWardrobeSearchActive) &&
+                        !isDockedFunctionSearchActive &&
+                        !(isViewingWardrobeAsSubFunction && !isItemEditMode)
                 val islandMode = when {
                     isItemEditMode -> BottomIslandMode.ITEM_EDIT
                     isFunctionEditMode -> BottomIslandMode.FUNCTION_EDIT
                     isEditMode -> BottomIslandMode.WIDGET_EDIT
                     else -> BottomIslandMode.NORMAL
                 }
+
+                val isCalendarDocked = islandMode == BottomIslandMode.NORMAL && currentTab == IslandTabType.CALENDAR
+                val isMoveDocked = islandMode == BottomIslandMode.NORMAL && currentTab == IslandTabType.MOVE
+                val isLaundryDocked = islandMode == BottomIslandMode.NORMAL && currentTab == IslandTabType.LAUNDRY
+                val isTripDocked = islandMode == BottomIslandMode.NORMAL && currentTab == IslandTabType.TRIP
+                val isCalendarExpandedDocked = !adaptive.isWideLayout && isCalendarDocked && calendarDockedController.isDayEventsPanelExpanded
+                val showFusedCalendarHeader = !adaptive.isWideLayout && isCalendarDocked && !calendarDockedController.isDayEventsPanelExpanded
+                val hasUpperExtension = showFusedCalendarHeader || isMoveDocked || isLaundryDocked || isTripDocked
+                val exactMainIslandWidthDp = calculateOneUIFloatingIslandWidth(islandTabs.size)
+                val todayDate = remember { LocalDate.now() }
+
+                var activeUpperExtType by remember { mutableIntStateOf(0) }
+                val currentUpperExtType = when {
+                    showFusedCalendarHeader -> 1
+                    isMoveDocked -> 2
+                    isLaundryDocked -> 3
+                    isTripDocked -> 4
+                    else -> 0
+                }
+                SideEffect {
+                    if (currentUpperExtType != 0) {
+                        activeUpperExtType = currentUpperExtType
+                    }
+                }
+                val shownExtType = if (currentUpperExtType != 0) currentUpperExtType else activeUpperExtType
 
                 val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                 val islandBottomPadding = when {
@@ -1773,30 +2492,519 @@ fun HomeScreen(
                 }
                 val popupBottomPadding = islandBottomPadding + 54.dp + 6.dp
 
+                val splitCalRef = if (calendarDockedController.isWeekViewOnly) 62.dp else 265.dp
+                val targetCalendarSplitHeight = (
+                        calendarDockedController.availableCalAreaHeight + 12.dp -
+                                splitCalRef - 10.dp -
+                                (islandBottomPadding + 54.dp + 10.dp)
+                        ).coerceAtLeast(150.dp)
+                val animatedCalendarSplitHeight by animateDpAsState(
+                    targetValue = targetCalendarSplitHeight,
+                    animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+                    label = "calendarSplitCardHeight"
+                )
+
+                // Pannello agenda giornaliera staccato sopra l'isola quando espanso in Calendario
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = showBottomIsland && isCalendarExpandedDocked,
+                    enter = fadeIn(tween(180)) + expandVertically(
+                        expandFrom = Alignment.Bottom,
+                        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)
+                    ) + scaleIn(
+                        initialScale = 0.88f,
+                        transformOrigin = TransformOrigin(0.38f, 1f),
+                        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)
+                    ),
+                    exit = fadeOut(tween(140)) + shrinkVertically(
+                        shrinkTowards = Alignment.Bottom,
+                        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)
+                    ) + scaleOut(
+                        targetScale = 0.88f,
+                        transformOrigin = TransformOrigin(0.38f, 1f),
+                        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)
+                    ),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(
+                            start = 20.dp,
+                            end = 20.dp,
+                            bottom = islandBottomPadding + 54.dp + 10.dp
+                        )
+                        .zIndex(29f)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(28.dp),
+                        color = themeColors.islandBackground,
+                        border = BorderStroke(0.5.dp, themeColors.cardBorder),
+                        tonalElevation = 8.dp,
+                        shadowElevation = 16.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(animatedCalendarSplitHeight)
+                    ) {
+                        CalendarDayAgendaPanelContent(
+                            viewModel = viewModel,
+                            selectedDate = calendarDockedController.selectedDate,
+                            today = todayDate,
+                            isWeekViewOnly = calendarDockedController.isWeekViewOnly,
+                            fadeBackgroundColor = themeColors.islandBackground,
+                            onDragCollapseOrToggleMonth = {
+                                if (calendarDockedController.isWeekViewOnly) {
+                                    calendarDockedController.isWeekViewOnly = false
+                                } else {
+                                    calendarDockedController.syncMonthOnCollapseTrigger++
+                                    calendarDockedController.isDayEventsPanelExpanded = false
+                                }
+                            },
+                            onDragExpandToWeekOnly = {
+                                if (!calendarDockedController.isWeekViewOnly) {
+                                    calendarDockedController.syncWeekOnExpandTrigger++
+                                    calendarDockedController.isWeekViewOnly = true
+                                }
+                            },
+                            onAddEventClick = {
+                                calendarDockedController.requestAddEventTrigger++
+                            },
+                            onEditLessonClick = { lesson ->
+                                calendarDockedController.requestEditLesson = lesson
+                            },
+                            onEditEventClick = { event ->
+                                calendarDockedController.requestEditEvent = event
+                            },
+                            onReminderDetailsClick = { reminder ->
+                                calendarDockedController.requestReminderDetails = reminder
+                            },
+                            onNativeEventClick = { nativeEv ->
+                                calendarDockedController.requestNativeEventDetails = nativeEv
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
+
+                // Isola verticale sul lato destro in modalità schermo largo / landscape
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = adaptive.isWideLayout && showBottomIsland && islandMode == BottomIslandMode.NORMAL,
+                    enter = fadeIn(animationSpec = tween(260)) + slideInHorizontally(initialOffsetX = { it / 2 }),
+                    exit = fadeOut(animationSpec = tween(220)) + slideOutHorizontally(targetOffsetX = { it / 2 }),
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 10.dp)
+                        .zIndex(30f)
+                ) {
+                    Box(contentAlignment = Alignment.CenterEnd) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(28.dp),
+                                color = themeColors.islandBackground,
+                                border = BorderStroke(0.5.dp, themeColors.cardBorder),
+                                tonalElevation = 8.dp,
+                                shadowElevation = 16.dp
+                            ) {
+                                OneUIVerticalFloatingIsland(
+                                    tabs = islandTabs,
+                                    currentPosition = currentDisplayPosition,
+                                    isDraggingCursor = isDraggingCursor,
+                                    onTabSelected = { targetIndex, targetTab ->
+                                        if (targetIndex != pagerState.currentPage) {
+                                            islandDragPosition = targetIndex.toFloat()
+                                            dragStartPosition = targetIndex.toFloat()
+                                            coroutineScope.launch {
+                                                pagerState.animateScrollToPage(targetIndex)
+                                            }
+                                        } else {
+                                            when (targetTab) {
+                                                IslandTabType.HOME -> {
+                                                    homeScrollToTopTrigger++
+                                                    if (homeScrollState.value > 0) {
+                                                        coroutineScope.launch {
+                                                            homeScrollState.animateScrollTo(0)
+                                                        }
+                                                    }
+                                                }
+                                                IslandTabType.WARDROBE -> {
+                                                    wardrobeScrollToTopTrigger++
+                                                }
+                                                IslandTabType.FUNCTIONS -> {
+                                                    if (isWardrobeOpenedAsSubFunction) {
+                                                        isWardrobeOpenedAsSubFunction = false
+                                                    }
+                                                }
+                                                else -> {}
+                                            }
+                                        }
+                                    },
+                                    onDragStart = {
+                                        isDraggingCursor = true
+                                        dragStartPosition = currentDisplayPosition
+                                        islandDragPosition = dragStartPosition
+                                    },
+                                    onDragDelta = { deltaPages ->
+                                        islandDragPosition = (dragStartPosition + deltaPages)
+                                            .coerceIn(0f, maxPageIndex.toFloat())
+                                    },
+                                    onDragEnd = {
+                                        if (isDraggingCursor) {
+                                            val targetPage = islandDragPosition.roundToInt().coerceIn(0, maxPageIndex)
+                                            isDraggingCursor = false
+                                            coroutineScope.launch {
+                                                pagerState.animateScrollToPage(
+                                                    page = targetPage,
+                                                    animationSpec = spring(
+                                                        dampingRatio = Spring.DampingRatioLowBouncy,
+                                                        stiffness = Spring.StiffnessMediumLow
+                                                    )
+                                                )
+                                            }
+                                        }
+                                    },
+                                    onDragCancel = {
+                                        if (isDraggingCursor) {
+                                            val targetPage = islandDragPosition.roundToInt().coerceIn(0, maxPageIndex)
+                                            isDraggingCursor = false
+                                            coroutineScope.launch {
+                                                pagerState.animateScrollToPage(
+                                                    page = targetPage,
+                                                    animationSpec = spring(
+                                                        dampingRatio = Spring.DampingRatioLowBouncy,
+                                                        stiffness = Spring.StiffnessMediumLow
+                                                    )
+                                                )
+                                            }
+                                        }
+                                    }
+                                )
+                            }
+
+                            val starRotation by animateFloatAsState(
+                                targetValue = if (isFavoriteIslandOpen) 72f else 0f,
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioLowBouncy,
+                                    stiffness = Spring.StiffnessMediumLow
+                                ),
+                                label = "wideStarRotation"
+                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = if (isFavoriteIslandOpen) themeColors.accentContainer else themeColors.islandBackground,
+                                border = BorderStroke(
+                                    0.5.dp,
+                                    if (isFavoriteIslandOpen) themeColors.accent else themeColors.cardBorder
+                                ),
+                                tonalElevation = 8.dp,
+                                shadowElevation = 16.dp,
+                                modifier = Modifier
+                                    .size(54.dp)
+                                    .clickable { isFavoriteIslandOpen = !isFavoriteIslandOpen }
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.Star,
+                                        contentDescription = "Funzioni preferite",
+                                        tint = if (isFavoriteIslandOpen) themeColors.accent else themeColors.textPrimary,
+                                        modifier = Modifier
+                                            .size(20.dp)
+                                            .graphicsLayer { rotationZ = starRotation }
+                                    )
+                                }
+                            }
+                        }
+
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = isFavoriteIslandOpen,
+                            enter = fadeIn(tween(180)) + scaleIn(
+                                initialScale = 0.25f,
+                                transformOrigin = TransformOrigin(1f, 0.85f),
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioLowBouncy,
+                                    stiffness = Spring.StiffnessMediumLow
+                                )
+                            ),
+                            exit = fadeOut(tween(130)) + scaleOut(
+                                targetScale = 0.25f,
+                                transformOrigin = TransformOrigin(1f, 0.85f),
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                    stiffness = Spring.StiffnessMediumLow
+                                )
+                            ),
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(end = 64.dp)
+                        ) {
+                            FavoriteShortcutsIslandPopup(
+                                shortcuts = viewModel.favoriteShortcuts,
+                                useDistinctColors = viewModel.useDistinctFunctionColors,
+                                isTorchOn = isGlobalTorchOn,
+                                onShortcutClick = { action ->
+                                    when (action) {
+                                        FavoriteActionType.TORCH -> toggleGlobalTorch()
+                                        FavoriteActionType.ADD_CLOTHING -> {
+                                            isFavoriteIslandOpen = false
+                                            navigateToTabOrFunction(IslandTabType.WARDROBE)
+                                            showAddClothingSheet = true
+                                        }
+                                        FavoriteActionType.SEARCH_WARDROBE -> {
+                                            isFavoriteIslandOpen = false
+                                            navigateToTabOrFunction(IslandTabType.WARDROBE)
+                                            isWardrobeSearchActive = true
+                                        }
+                                        FavoriteActionType.WARDROBE -> {
+                                            isFavoriteIslandOpen = false
+                                            navigateToTabOrFunction(IslandTabType.WARDROBE)
+                                        }
+                                        FavoriteActionType.CALENDAR -> {
+                                            isFavoriteIslandOpen = false
+                                            navigateToTabOrFunction(IslandTabType.CALENDAR)
+                                        }
+                                        FavoriteActionType.ADD_CALENDAR_EVENT -> {
+                                            isFavoriteIslandOpen = false
+                                            viewModel.pendingOpenNewCalendarEvent = true
+                                            navigateToTabOrFunction(IslandTabType.CALENDAR)
+                                        }
+                                        FavoriteActionType.REMINDERS -> {
+                                            isFavoriteIslandOpen = false
+                                            openNewReminderDirectly = false
+                                            isReminderPopupOpen = true
+                                        }
+                                        FavoriteActionType.ADD_REMINDER -> {
+                                            isFavoriteIslandOpen = false
+                                            openNewReminderDirectly = true
+                                            isReminderPopupOpen = true
+                                        }
+                                        FavoriteActionType.MOVE -> {
+                                            isFavoriteIslandOpen = false
+                                            navigateToTabOrFunction(IslandTabType.MOVE)
+                                        }
+                                        FavoriteActionType.LAUNDRY -> {
+                                            isFavoriteIslandOpen = false
+                                            navigateToTabOrFunction(IslandTabType.LAUNDRY)
+                                        }
+                                        FavoriteActionType.TRIP -> {
+                                            isFavoriteIslandOpen = false
+                                            navigateToTabOrFunction(IslandTabType.TRIP)
+                                        }
+                                        FavoriteActionType.TRANSFERS -> {
+                                            isFavoriteIslandOpen = false
+                                            navigateToTabOrFunction(IslandTabType.TRANSFERS_ACTIVITY)
+                                        }
+                                        FavoriteActionType.CLOSET_PHOTOS -> {
+                                            isFavoriteIslandOpen = false
+                                            navigateToTabOrFunction(IslandTabType.CLOSET_PHOTOS)
+                                        }
+                                        FavoriteActionType.TOOLS -> {
+                                            isFavoriteIslandOpen = false
+                                            navigateToTabOrFunction(IslandTabType.TOOLS)
+                                        }
+                                        FavoriteActionType.SETTINGS -> {
+                                            isFavoriteIslandOpen = false
+                                            isShowingSettings = true
+                                        }
+                                    }
+                                },
+                                onOpenEditorClick = {
+                                    isFavoriteIslandOpen = false
+                                    showFavoriteEditorDialog = true
+                                }
+                            )
+                        }
+                    }
+                }
+
                 AnimatedVisibility(
-                    visible = showBottomIsland,
+                    visible = showBottomIsland && (!adaptive.isWideLayout || islandMode != BottomIslandMode.NORMAL || hasUpperExtension),
                     enter = fadeIn(animationSpec = tween(280)) + slideInVertically(initialOffsetY = { it / 2 }),
                     exit = fadeOut(animationSpec = tween(280)) + slideOutVertically(targetOffsetY = { it / 2 }),
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(bottom = islandBottomPadding)
+                        .padding(
+                            start = if (adaptive.isWideLayout) 12.dp else 0.dp,
+                            end = if (adaptive.isWideLayout) adaptive.rightIslandReservedPadding else 0.dp,
+                            bottom = islandBottomPadding
+                        )
                         .zIndex(30f)
                 ) {
                     Box(contentAlignment = Alignment.BottomCenter) {
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalAlignment = Alignment.Bottom,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Surface(
-                                shape = CircleShape,
+                                shape = RoundedCornerShape(28.dp),
                                 color = themeColors.islandBackground,
                                 border = BorderStroke(0.5.dp, themeColors.cardBorder),
                                 tonalElevation = 8.dp,
                                 shadowElevation = 16.dp,
                                 modifier = Modifier
-                                    .height(54.dp)
-                                    .wrapContentWidth()
+                                    .then(
+                                        if (islandMode == BottomIslandMode.NORMAL) {
+                                            Modifier.width(exactMainIslandWidthDp)
+                                        } else {
+                                            Modifier.wrapContentWidth()
+                                        }
+                                    )
                             ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    // Estensione superiore fusa nell'isola (stessa larghezza esatta dell'isola principale)
+                                    androidx.compose.animation.AnimatedVisibility(
+                                        visible = hasUpperExtension,
+                                        enter = fadeIn(tween(180)) + expandVertically(
+                                            expandFrom = Alignment.Bottom,
+                                            animationSpec = spring(
+                                                dampingRatio = 0.85f,
+                                                stiffness = Spring.StiffnessMediumLow
+                                            )
+                                        ),
+                                        exit = fadeOut(tween(140)) + shrinkVertically(
+                                            shrinkTowards = Alignment.Bottom,
+                                            animationSpec = spring(
+                                                dampingRatio = 0.85f,
+                                                stiffness = Spring.StiffnessMediumLow
+                                            )
+                                        )
+                                    ) {
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            modifier = Modifier.width(exactMainIslandWidthDp)
+                                        ) {
+                                            AnimatedContent(
+                                                targetState = shownExtType,
+                                                transitionSpec = {
+                                                    (fadeIn(tween(180)) + scaleIn(initialScale = 0.92f, animationSpec = tween(180)))
+                                                        .togetherWith(fadeOut(tween(120)))
+                                                },
+                                                label = "fusedExtensionContent"
+                                            ) { extType ->
+                                                when (extType) {
+                                                    1 -> {
+                                                        val selDate = calendarDockedController.selectedDate
+                                                        val calendarAccent = if (viewModel.useDistinctFunctionColors) Color(0xFF388AF6) else themeColors.accent
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .width(exactMainIslandWidthDp)
+                                                                .height(46.dp)
+                                                                .draggable(
+                                                                    state = rememberDraggableState { delta ->
+                                                                        if (delta < -8) {
+                                                                            calendarDockedController.requestExpandPanelTrigger++
+                                                                        }
+                                                                    },
+                                                                    orientation = Orientation.Vertical
+                                                                )
+                                                                .clickable {
+                                                                    calendarDockedController.requestExpandPanelTrigger++
+                                                                }
+                                                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                                                        ) {
+                                                            Column(
+                                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                                verticalArrangement = Arrangement.Center,
+                                                                modifier = Modifier.align(Alignment.Center)
+                                                            ) {
+                                                                Box(
+                                                                    modifier = Modifier
+                                                                        .width(28.dp)
+                                                                        .height(3.5.dp)
+                                                                        .background(themeColors.textSecondary.copy(alpha = 0.45f), CircleShape)
+                                                                )
+                                                                Spacer(modifier = Modifier.height(3.dp))
+                                                                Text(
+                                                                    text = "${selDate.dayOfMonth} ${selDate.month.getDisplayName(TextStyle.SHORT, Locale.ITALIAN).replaceFirstChar { it.uppercase() }}",
+                                                                    fontSize = 14.sp,
+                                                                    fontWeight = FontWeight.Bold,
+                                                                    color = themeColors.textPrimary,
+                                                                    maxLines = 1
+                                                                )
+                                                            }
+
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .align(Alignment.CenterEnd)
+                                                                    .size(32.dp)
+                                                                    .clip(CircleShape)
+                                                                    .background(themeColors.surfaceSecondary)
+                                                                    .border(0.5.dp, themeColors.cardBorder, CircleShape)
+                                                                    .clickable {
+                                                                        calendarDockedController.requestAddEventTrigger++
+                                                                    },
+                                                                contentAlignment = Alignment.Center
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = Icons.Default.Add,
+                                                                    contentDescription = "Nuovo evento",
+                                                                    tint = calendarAccent,
+                                                                    modifier = Modifier.size(18.dp)
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+
+                                                    2 -> {
+                                                        val moveAccent = if (viewModel.useDistinctFunctionColors) Color(0xFF10B981) else themeColors.accent
+                                                        FusedMoveOrLaundryBar(
+                                                            controller = moveDockedController,
+                                                            accentColor = moveAccent,
+                                                            isLaundry = false,
+                                                            exactMainIslandWidthDp = exactMainIslandWidthDp,
+                                                            themeColors = themeColors
+                                                        )
+                                                    }
+
+                                                    3 -> {
+                                                        val laundryAccent = if (viewModel.useDistinctFunctionColors) Color(0xFFEF4444) else themeColors.accent
+                                                        FusedMoveOrLaundryBar(
+                                                            controller = laundryDockedController,
+                                                            accentColor = laundryAccent,
+                                                            isLaundry = true,
+                                                            exactMainIslandWidthDp = exactMainIslandWidthDp,
+                                                            themeColors = themeColors
+                                                        )
+                                                    }
+
+                                                    4 -> {
+                                                        val tripAccent = if (viewModel.useDistinctFunctionColors) Color(0xFF8B5CF6) else themeColors.accent
+                                                        FusedTripBar(
+                                                            controller = tripDockedController,
+                                                            accentColor = tripAccent,
+                                                            exactMainIslandWidthDp = exactMainIslandWidthDp,
+                                                            themeColors = themeColors
+                                                        )
+                                                    }
+
+                                                    else -> {
+                                                        Spacer(
+                                                            modifier = Modifier
+                                                                .width(exactMainIslandWidthDp)
+                                                                .height(1.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+
+                                            if (!(adaptive.isWideLayout && islandMode == BottomIslandMode.NORMAL)) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .width((exactMainIslandWidthDp - 28.dp).coerceAtLeast(40.dp))
+                                                        .height(0.5.dp)
+                                                        .background(themeColors.cardBorder.copy(alpha = 0.7f))
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    if (!(adaptive.isWideLayout && islandMode == BottomIslandMode.NORMAL)) {
+                                        Box(
+                                            modifier = Modifier
+                                                .height(54.dp)
+                                                .wrapContentWidth(),
+                                            contentAlignment = Alignment.Center
+                                        ) {
                                 AnimatedContent(
                                     targetState = islandMode,
                                     contentAlignment = Alignment.Center,
@@ -2210,10 +3418,14 @@ fun HomeScreen(
                                             )
                                         }
                                     }
+                                        }
+                                    }
+                                    }
                                 }
                             }
 
                             // Modulo Destro circolare 54.dp (Stella Preferiti, +, Palette o + per i widget)
+                            if (!(adaptive.isWideLayout && islandMode == BottomIslandMode.NORMAL)) {
                             val isRightButtonActive = (isItemEditMode && isItemEditAddMenuOpen) ||
                                     (isFunctionEditMode && isFunctionOptionsMenuOpen) ||
                                     (islandMode == BottomIslandMode.NORMAL && isFavoriteIslandOpen)
@@ -2329,6 +3541,7 @@ fun HomeScreen(
                                     }
                                 }
                             }
+                            }
                         }
 
                         // ISOLA POPUP FUNZIONI PREFERITE (APERTA DAL TASTO STELLA)
@@ -2342,7 +3555,7 @@ fun HomeScreen(
                         }
 
                         androidx.compose.animation.AnimatedVisibility(
-                            visible = islandMode == BottomIslandMode.NORMAL && isFavoriteIslandOpen,
+                            visible = !adaptive.isWideLayout && islandMode == BottomIslandMode.NORMAL && isFavoriteIslandOpen,
                             enter = fadeIn(tween(180)) + scaleIn(
                                 initialScale = 0.2f,
                                 transformOrigin = TransformOrigin(favoritePivotX, 1f),
@@ -2382,10 +3595,28 @@ fun HomeScreen(
                                             navigateToTabOrFunction(IslandTabType.WARDROBE)
                                             isWardrobeSearchActive = true
                                         }
-                                        FavoriteActionType.CALENDAR,
-                                        FavoriteActionType.ADD_CALENDAR_EVENT -> {
+                                        FavoriteActionType.WARDROBE -> {
+                                            isFavoriteIslandOpen = false
+                                            navigateToTabOrFunction(IslandTabType.WARDROBE)
+                                        }
+                                        FavoriteActionType.CALENDAR -> {
                                             isFavoriteIslandOpen = false
                                             navigateToTabOrFunction(IslandTabType.CALENDAR)
+                                        }
+                                        FavoriteActionType.ADD_CALENDAR_EVENT -> {
+                                            isFavoriteIslandOpen = false
+                                            viewModel.pendingOpenNewCalendarEvent = true
+                                            navigateToTabOrFunction(IslandTabType.CALENDAR)
+                                        }
+                                        FavoriteActionType.REMINDERS -> {
+                                            isFavoriteIslandOpen = false
+                                            openNewReminderDirectly = false
+                                            isReminderPopupOpen = true
+                                        }
+                                        FavoriteActionType.ADD_REMINDER -> {
+                                            isFavoriteIslandOpen = false
+                                            openNewReminderDirectly = true
+                                            isReminderPopupOpen = true
                                         }
                                         FavoriteActionType.MOVE -> {
                                             isFavoriteIslandOpen = false
@@ -2442,54 +3673,47 @@ fun HomeScreen(
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
                                 .padding(bottom = popupBottomPadding)
-                                .width(220.dp)
+                                .width(224.dp)
                         ) {
                             Surface(
-                                shape = RoundedCornerShape(18.dp),
-                                color = themeColors.islandBackground,
+                                shape = RoundedCornerShape(21.dp),
+                                color = themeColors.dialogBackground,
                                 border = BorderStroke(0.5.dp, themeColors.cardBorder),
                                 tonalElevation = 8.dp,
-                                shadowElevation = 14.dp
+                                shadowElevation = 16.dp
                             ) {
                                 Column(
                                     modifier = Modifier.padding(6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
                                 ) {
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clip(RoundedCornerShape(12.dp))
+                                            .heightIn(min = 44.dp)
+                                            .clip(RoundedCornerShape(14.dp))
                                             .clickable {
                                                 viewModel.setDistinctFunctionColors(!viewModel.useDistinctFunctionColors)
                                             }
-                                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                                             modifier = Modifier.weight(1f)
                                         ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(32.dp)
-                                                    .clip(CircleShape)
-                                                    .background(themeColors.accentContainer),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Outlined.Palette,
-                                                    contentDescription = null,
-                                                    tint = themeColors.accent,
-                                                    modifier = Modifier.size(17.dp)
-                                                )
-                                            }
+                                            Icon(
+                                                imageVector = Icons.Outlined.Palette,
+                                                contentDescription = null,
+                                                tint = themeColors.accent,
+                                                modifier = Modifier.size(19.dp)
+                                            )
                                             Text(
                                                 text = "Colori distinti",
                                                 color = themeColors.textPrimary,
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.SemiBold
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.Medium
                                             )
                                         }
                                         Switch(
@@ -2526,25 +3750,25 @@ fun HomeScreen(
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
                                 .padding(bottom = popupBottomPadding)
-                                .width(165.dp)
+                                .width(224.dp)
                         ) {
                             Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = themeColors.islandBackground,
+                                shape = RoundedCornerShape(21.dp),
+                                color = themeColors.dialogBackground,
                                 border = BorderStroke(0.5.dp, themeColors.cardBorder),
                                 tonalElevation = 8.dp,
-                                shadowElevation = 14.dp
+                                shadowElevation = 16.dp
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(4.dp),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    modifier = Modifier.padding(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
                                 ) {
                                     Surface(
-                                        shape = RoundedCornerShape(10.dp),
+                                        shape = RoundedCornerShape(14.dp),
                                         color = Color.Transparent,
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height(38.dp)
+                                            .height(44.dp)
                                             .clickable {
                                                 isItemEditAddMenuOpen = false
                                                 showAddClothingSheet = true
@@ -2553,31 +3777,31 @@ fun HomeScreen(
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxSize()
-                                                .padding(horizontal = 10.dp),
+                                                .padding(horizontal = 12.dp),
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Default.Add,
                                                 contentDescription = null,
                                                 tint = themeColors.accent,
-                                                modifier = Modifier.size(17.dp)
+                                                modifier = Modifier.size(19.dp)
                                             )
                                             Text(
                                                 text = "Aggiungi capo",
                                                 color = themeColors.textPrimary,
-                                                fontSize = 13.sp,
+                                                fontSize = 14.sp,
                                                 fontWeight = FontWeight.Medium
                                             )
                                         }
                                     }
 
                                     Surface(
-                                        shape = RoundedCornerShape(10.dp),
+                                        shape = RoundedCornerShape(14.dp),
                                         color = Color.Transparent,
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height(38.dp)
+                                            .height(44.dp)
                                             .clickable {
                                                 isItemEditAddMenuOpen = false
                                                 onRequestCreateFolder = true
@@ -2586,20 +3810,20 @@ fun HomeScreen(
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxSize()
-                                                .padding(horizontal = 10.dp),
+                                                .padding(horizontal = 12.dp),
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Outlined.CreateNewFolder,
                                                 contentDescription = null,
                                                 tint = themeColors.accent,
-                                                modifier = Modifier.size(17.dp)
+                                                modifier = Modifier.size(19.dp)
                                             )
                                             Text(
                                                 text = "Crea cartella",
                                                 color = themeColors.textPrimary,
-                                                fontSize = 13.sp,
+                                                fontSize = 14.sp,
                                                 fontWeight = FontWeight.Medium
                                             )
                                         }
@@ -2861,6 +4085,22 @@ fun HomeScreen(
             )
         }
 
+        if (showHomePageManagerDialog) {
+            HomePageManagerDialog(
+                viewModel = viewModel,
+                currentPage = currentHomePagerPage,
+                onJumpToPage = { targetPage ->
+                    requestedHomePageJump = targetPage
+                },
+                onDismiss = {
+                    if (isEditMode) {
+                        originalWidgetsState = viewModel.homeWidgets.toList()
+                    }
+                    showHomePageManagerDialog = false
+                }
+            )
+        }
+
         if (showIslandTabsEditorDialog) {
             IslandTabsEditorDialog(
                 initialTabs = viewModel.islandTabs,
@@ -2902,7 +4142,12 @@ fun HomeScreen(
         if (isReminderPopupOpen) {
             ReminderListDialog(
                 viewModel = viewModel,
-                onDismiss = { isReminderPopupOpen = false }
+                openCreateNewDirectly = openNewReminderDirectly,
+                onConsumeOpenCreateNew = { openNewReminderDirectly = false },
+                onDismiss = {
+                    openNewReminderDirectly = false
+                    isReminderPopupOpen = false
+                }
             )
         }
     }
@@ -2921,6 +4166,9 @@ fun HomeDashboardGrid(
     onEnterEditMode: () -> Unit = {},
     scrollState: ScrollState = rememberScrollState(),
     scrollToTopTrigger: Int = 0,
+    requestedPageJump: Int? = null,
+    onJumpToPageConsumed: () -> Unit = {},
+    onOpenPageManager: () -> Unit = {},
     onPageChanged: (Int) -> Unit = {},
     onRemoveWidget: (String) -> Unit,
     onMoveWidget: (Int, Int) -> Unit,
@@ -2930,6 +4178,7 @@ fun HomeDashboardGrid(
 ) {
     val context = LocalContext.current
     val colors = LocalOneUIColors.current
+    val adaptive = LocalAdaptiveLayoutInfo.current
     val density = LocalDensity.current
     val horizontalPadding = 16.dp
     val spacing = 12.dp
@@ -2972,7 +4221,167 @@ fun HomeDashboardGrid(
         )
     }
 
-    if (viewModel.homeLayoutMode == HomeLayoutMode.PAGED) {
+    if (adaptive.isWideLayout && !isEditMode) {
+        LaunchedEffect(scrollToTopTrigger) {
+            if (scrollToTopTrigger > 0 && scrollState.value > 0) {
+                scrollState.animateScrollTo(0)
+            }
+        }
+
+        val columns = adaptive.homeWideColumns
+        val wideTopOffset = if (adaptive.isCompactHeight) 46.dp else 64.dp
+        val wideTitleEndPad = 60.dp
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .onSizeChanged { size -> viewportHeightPx = size.height.toFloat() }
+                .then(emptySpaceGestureModifier)
+        ) {
+            Text(
+                text = "Home",
+                fontSize = adaptive.titleFontSize,
+                fontWeight = FontWeight.ExtraBold,
+                color = colors.textPrimary,
+                letterSpacing = 0.5.sp,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(start = horizontalPadding, top = adaptive.headerTopPadding, end = wideTitleEndPad)
+                    .zIndex(20f)
+            )
+
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(start = horizontalPadding, end = horizontalPadding)
+                    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                    .drawWithContent {
+                        drawContent()
+                        val topFadePx = (wideTopOffset + 8.dp).toPx()
+                        val bottomFadePx = 32.dp.toPx()
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                colorStops = arrayOf(
+                                    0f to Color.Transparent,
+                                    (topFadePx / size.height).coerceIn(0f, 1f) to Color.Black,
+                                    ((size.height - bottomFadePx) / size.height).coerceIn(0f, 1f) to Color.Black,
+                                    1f to Color.Transparent
+                                )
+                            ),
+                            blendMode = BlendMode.DstIn
+                        )
+                    }
+                    .verticalScroll(scrollState)
+                    .then(emptySpaceGestureModifier)
+                    .padding(top = wideTopOffset, bottom = 32.dp)
+            ) {
+                val rawUnitCell = (maxWidth - (spacing * (columns - 1))) / columns
+                val unitCellSize = rawUnitCell.coerceIn(64.dp, 108.dp)
+                val gridTotalWidth = (unitCellSize * columns) + (spacing * (columns - 1))
+                val cellStepDp = unitCellSize + spacing
+                val sharedCornerRadius = unitCellSize / 2
+
+                val packedPlacements = remember(widgetsSnapshot, columns) {
+                    val sorted = widgetsSnapshot.sortedWith(
+                        compareBy<PlacedWidget> { it.gridRow }.thenBy { it.gridCol }
+                    )
+                    val occupied = mutableListOf<BooleanArray>()
+                    fun ensureRows(rowsNeeded: Int) {
+                        while (occupied.size < rowsNeeded) {
+                            occupied.add(BooleanArray(columns))
+                        }
+                    }
+                    sorted.map { w ->
+                        val cSpan = w.type.colSpan.coerceIn(1, columns)
+                        val rSpan = w.type.rowSpan.coerceAtLeast(1)
+                        var placedR = 0
+                        var placedC = 0
+                        var found = false
+                        var r = 0
+                        while (!found) {
+                            ensureRows(r + rSpan)
+                            for (c in 0..(columns - cSpan)) {
+                                var free = true
+                                for (dr in 0 until rSpan) {
+                                    for (dc in 0 until cSpan) {
+                                        if (occupied[r + dr][c + dc]) {
+                                            free = false
+                                            break
+                                        }
+                                    }
+                                    if (!free) break
+                                }
+                                if (free) {
+                                    for (dr in 0 until rSpan) {
+                                        for (dc in 0 until cSpan) {
+                                            occupied[r + dr][c + dc] = true
+                                        }
+                                    }
+                                    placedR = r
+                                    placedC = c
+                                    found = true
+                                    break
+                                }
+                            }
+                            if (!found) r++
+                        }
+                        Triple(w, placedC, placedR)
+                    }
+                }
+
+                val maxPackedRow = packedPlacements.maxOfOrNull { (w, _, r) -> r + w.type.rowSpan } ?: 1
+                val containerHeightDp = ((unitCellSize * maxPackedRow) + (spacing * (maxPackedRow - 1).coerceAtLeast(0))).coerceAtLeast(unitCellSize)
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.TopCenter
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(gridTotalWidth)
+                            .height(containerHeightDp)
+                    ) {
+                        packedPlacements.forEach { (widget, col, row) ->
+                            key(widget.instanceId) {
+                                val cSpan = widget.type.colSpan.coerceIn(1, columns)
+                                val rSpan = widget.type.rowSpan.coerceAtLeast(1)
+                                val wDp = (unitCellSize * cSpan) + (spacing * (cSpan - 1))
+                                val hDp = (unitCellSize * rSpan) + (spacing * (rSpan - 1))
+                                val cornerDp = if (rSpan == 1 && cSpan == 1) unitCellSize / 2 else sharedCornerRadius
+                                Box(
+                                    modifier = Modifier
+                                        .offset(x = cellStepDp * col, y = cellStepDp * row)
+                                        .size(width = wDp, height = hDp)
+                                        .pointerInput(widget.instanceId) {
+                                            detectTapGestures(
+                                                onLongPress = { onEnterEditMode() },
+                                                onTap = { onWidgetClick(widget) }
+                                            )
+                                        }
+                                ) {
+                                    WidgetCardContainer(
+                                        viewModel = viewModel,
+                                        widget = widget,
+                                        useDistinctColors = useDistinctColors,
+                                        isEditMode = false,
+                                        isSelected = false,
+                                        isBeingDragged = false,
+                                        isBeingResized = false,
+                                        canResize = false,
+                                        cornerRadius = cornerDp,
+                                        onRemove = { onRemoveWidget(widget.instanceId) },
+                                        onClick = { onWidgetClick(widget) },
+                                        onNavigateFunction = onNavigateFunction
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    } else if (viewModel.homeLayoutMode == HomeLayoutMode.PAGED) {
         val maxRows = viewModel.homeMaxRowsPerPage
         val highestOccupiedRow = if (widgetsSnapshot.isEmpty()) 0 else widgetsSnapshot.maxOf { it.gridRow.coerceAtLeast(0) + it.type.rowSpan }
         val occupiedPages = if (highestOccupiedRow <= 0) 1 else ((highestOccupiedRow - 1) / maxRows + 1)
@@ -3051,13 +4460,22 @@ fun HomeDashboardGrid(
             }
         }
 
+        LaunchedEffect(requestedPageJump, pageCount) {
+            val target = requestedPageJump
+            if (target != null && pageCount > 0) {
+                val safeTarget = target.coerceIn(0, pageCount - 1)
+                verticalPagerState.animateScrollToPage(safeTarget)
+                onJumpToPageConsumed()
+            }
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .onSizeChanged { size -> viewportHeightPx = size.height.toFloat() }
                 .then(emptySpaceGestureModifier)
         ) {
-            // Header superiore: Titolo Home / Modifica home
+            // Header superiore: Titolo Home / Modifica home + Indicatore pagina in alto a destra
             AnimatedContent(
                 targetState = isEditMode,
                 transitionSpec = {
@@ -3068,16 +4486,19 @@ fun HomeDashboardGrid(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
-                    .padding(start = horizontalPadding, top = 18.dp, end = 70.dp)
+                    .padding(start = horizontalPadding, top = 18.dp)
                     .zIndex(20f)
             ) { editMode ->
                 Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(end = if (editMode) horizontalPadding else 70.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
                         text = if (editMode) "Modifica home" else "Home",
-                        fontSize = 28.sp,
+                        fontSize = adaptive.titleFontSize,
                         fontWeight = FontWeight.ExtraBold,
                         color = colors.textPrimary,
                         letterSpacing = 0.5.sp,
@@ -3087,17 +4508,31 @@ fun HomeDashboardGrid(
                     )
                     if (editMode) {
                         Surface(
+                            onClick = onOpenPageManager,
                             shape = CircleShape,
                             color = colors.accentContainer,
-                            border = BorderStroke(0.5.dp, colors.accent.copy(alpha = 0.45f))
+                            border = BorderStroke(0.5.dp, colors.accent.copy(alpha = 0.45f)),
+                            tonalElevation = 2.dp,
+                            shadowElevation = 4.dp
                         ) {
-                            Text(
-                                text = "Pag. ${verticalPagerState.currentPage + 1}/$pageCount",
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = colors.accent,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Layers,
+                                    contentDescription = "Gestione pagine",
+                                    tint = colors.accent,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "Pag. ${verticalPagerState.currentPage + 1}/$pageCount",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = colors.accent
+                                )
+                            }
                         }
                     }
                 }
@@ -3111,14 +4546,21 @@ fun HomeDashboardGrid(
                     .then(emptySpaceGestureModifier)
             ) {
                 val availableWidth = maxWidth - (spacing * 3)
-                val unitCellSize: Dp = availableWidth / 4
+                val unitCellSize: Dp = if (adaptive.isWideLayout) (availableWidth / 4).coerceAtMost(96.dp) else availableWidth / 4
                 val unitCellSizePx = with(density) { unitCellSize.toPx() }
                 val spacingPx = with(density) { spacing.toPx() }
                 val cellStepPx = unitCellSizePx + spacingPx
 
+                val topHeaderHeight = 64.dp
+                val autoMaxRows = ((maxHeight - topHeaderHeight - 104.dp) / (unitCellSize + spacing)).toInt().coerceIn(4, 8)
+                LaunchedEffect(autoMaxRows) {
+                    if (viewModel.homeMaxRowsPerPage != autoMaxRows) {
+                        viewModel.updateHomeMaxRowsPerPage(autoMaxRows)
+                    }
+                }
+
                 val pageContentHeight = (unitCellSize * maxRows) + (spacing * (maxRows - 1))
                 val pageContentHeightPx = with(density) { pageContentHeight.toPx() }
-                val topHeaderHeight = 64.dp
                 val topHeaderHeightPx = with(density) { topHeaderHeight.toPx() }
                 val minPeek = unitCellSize + spacing
                 val bottomPeekHeight = maxOf(maxHeight - topHeaderHeight - pageContentHeight, minPeek)
@@ -3603,7 +5045,7 @@ fun HomeDashboardGrid(
             ) { editMode ->
                 Text(
                     text = if (editMode) "Modifica home" else "Home",
-                    fontSize = 28.sp,
+                    fontSize = adaptive.titleFontSize,
                     fontWeight = FontWeight.ExtraBold,
                     color = colors.textPrimary,
                     letterSpacing = 0.5.sp,
@@ -3639,7 +5081,7 @@ fun HomeDashboardGrid(
                     .padding(top = 64.dp, bottom = 100.dp)
             ) {
                 val availableWidth = maxWidth - (spacing * 3)
-                val unitCellSize: Dp = availableWidth / 4
+                val unitCellSize: Dp = if (adaptive.isWideLayout) (availableWidth / 4).coerceAtMost(96.dp) else availableWidth / 4
 
                 FlowWidgetLayout(
                     viewModel = viewModel,
@@ -3922,7 +5364,8 @@ fun FlowWidgetLayout(
                 isTargetValid = activeResolution.isValid,
                 editModeScale = editModeSpringScale,
                 activePlacements = displayPlacements,
-                draggedWidgetId = localDraggedWidgetId ?: externalDragHostId
+                draggedWidgetId = localDraggedWidgetId ?: externalDragHostId,
+                showBottomPageDivider = fixedRows > 0
             )
         }
 
@@ -4602,7 +6045,8 @@ private fun HomeGridCellsBackdrop(
     isTargetValid: Boolean,
     editModeScale: Float,
     activePlacements: List<WidgetPlacement> = emptyList(),
-    draggedWidgetId: String? = null
+    draggedWidgetId: String? = null,
+    showBottomPageDivider: Boolean = false
 ) {
     val colors = LocalOneUIColors.current
     val cellStepDp = unitCellSize + spacing
@@ -4612,6 +6056,7 @@ private fun HomeGridCellsBackdrop(
     } else {
         Color.Black.copy(alpha = 0.10f)
     }
+    val pageDividerColor = colors.accent.copy(alpha = if (colors.isDark) 0.45f else 0.36f)
 
     Box(modifier = Modifier.fillMaxSize().zIndex(0.2f)) {
         Canvas(modifier = Modifier.fillMaxSize()) {
@@ -4637,6 +6082,23 @@ private fun HomeGridCellsBackdrop(
                         )
                     }
                 }
+            }
+
+            if (showBottomPageDivider) {
+                val dividerY = size.height + spacingPx / 2f
+                val dividerStrokePx = 1.5.dp.toPx()
+                drawLine(
+                    brush = Brush.horizontalGradient(
+                        0f to pageDividerColor.copy(alpha = pageDividerColor.alpha * 0.4f),
+                        0.08f to pageDividerColor,
+                        0.92f to pageDividerColor,
+                        1f to pageDividerColor.copy(alpha = pageDividerColor.alpha * 0.4f)
+                    ),
+                    start = Offset(0f, dividerY),
+                    end = Offset(size.width, dividerY),
+                    strokeWidth = dividerStrokePx,
+                    cap = StrokeCap.Round
+                )
             }
         }
 
@@ -4869,6 +6331,374 @@ fun WidgetCardContainer(
                     tint = Color.White,
                     modifier = Modifier.size(14.dp)
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FusedMoveOrLaundryBar(
+    controller: MoveDockedController,
+    accentColor: Color,
+    isLaundry: Boolean,
+    exactMainIslandWidthDp: Dp,
+    themeColors: OneUIColors
+) {
+    val hasSelection = controller.selectedCount > 0
+    val isUltraCompact = exactMainIslandWidthDp < (if (isLaundry) 210.dp else 180.dp)
+    val showCompactActionIconOnly = isUltraCompact ||
+            (exactMainIslandWidthDp < (if (isLaundry) 245.dp else 200.dp) && hasSelection) ||
+            (isLaundry && exactMainIslandWidthDp < 235.dp)
+    val iconBtnSize = when {
+        isUltraCompact && hasSelection -> 26.dp
+        isUltraCompact -> 29.dp
+        hasSelection && exactMainIslandWidthDp < (if (isLaundry) 250.dp else 220.dp) -> 30.dp
+        else -> 34.dp
+    }
+    val itemSpacing = if (isUltraCompact) 3.dp else if (isLaundry && hasSelection) 4.dp else 6.dp
+
+    Row(
+        modifier = Modifier
+            .width(exactMainIslandWidthDp)
+            .padding(
+                horizontal = if (isUltraCompact) 4.dp else 10.dp,
+                vertical = 6.dp
+            ),
+        horizontalArrangement = Arrangement.spacedBy(itemSpacing, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        androidx.compose.animation.AnimatedVisibility(
+            visible = hasSelection,
+            enter = fadeIn(tween(180)) + expandHorizontally(tween(200)),
+            exit = fadeOut(tween(140)) + shrinkHorizontally(tween(180))
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(iconBtnSize)
+                    .clip(CircleShape)
+                    .background(Color(0xFFE55353).copy(alpha = 0.16f))
+                    .clickable { controller.clearSelectionTrigger++ },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "Annulla",
+                    tint = Color(0xFFE55353),
+                    modifier = Modifier.size(15.dp)
+                )
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .size(iconBtnSize)
+                .clip(CircleShape)
+                .background(if (controller.isSearchActive) accentColor else themeColors.surfaceSecondary)
+                .clickable { controller.isSearchActive = !controller.isSearchActive },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Default.Search,
+                contentDescription = "Cerca",
+                tint = if (controller.isSearchActive) Color.White else themeColors.textPrimary,
+                modifier = Modifier.size(if (isUltraCompact) 14.dp else 17.dp)
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .size(iconBtnSize)
+                .clip(CircleShape)
+                .background(themeColors.surfaceSecondary)
+                .clickable { controller.openCustomizeTrigger++ },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Tune,
+                contentDescription = "Opzioni",
+                tint = themeColors.textPrimary,
+                modifier = Modifier.size(if (isUltraCompact) 14.dp else 17.dp)
+            )
+        }
+
+        if (isLaundry) {
+            Box(
+                modifier = Modifier
+                    .size(iconBtnSize)
+                    .clip(CircleShape)
+                    .background(themeColors.surfaceSecondary)
+                    .clickable { controller.openHistoryTrigger++ },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.History,
+                    contentDescription = "Cronologia Spostamenti",
+                    tint = accentColor,
+                    modifier = Modifier.size(if (isUltraCompact) 15.dp else 18.dp)
+                )
+            }
+        }
+
+        Surface(
+            onClick = {
+                if (controller.canMove) {
+                    controller.executeMoveTrigger++
+                }
+            },
+            enabled = controller.canMove,
+            shape = CircleShape,
+            color = if (controller.canMove) accentColor else accentColor.copy(alpha = 0.35f),
+            modifier = Modifier
+                .height(iconBtnSize)
+                .then(
+                    if (showCompactActionIconOnly) {
+                        Modifier.width(if (isUltraCompact) 30.dp else 40.dp)
+                    } else {
+                        Modifier.wrapContentWidth()
+                    }
+                )
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.padding(
+                    horizontal = if (showCompactActionIconOnly) 0.dp else 12.dp
+                )
+            ) {
+                if (showCompactActionIconOnly) {
+                    Icon(
+                        imageVector = Icons.Default.SwapHoriz,
+                        contentDescription = "Sposta",
+                        tint = if (controller.canMove) Color.White else Color.White.copy(alpha = 0.6f),
+                        modifier = Modifier.size(16.dp)
+                    )
+                } else {
+                    Text(
+                        text = "Sposta",
+                        color = if (controller.canMove) Color.White else Color.White.copy(alpha = 0.6f),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FusedTripBar(
+    controller: TripDockedController,
+    accentColor: Color,
+    exactMainIslandWidthDp: Dp,
+    themeColors: OneUIColors
+) {
+    if (controller.hasActiveTrip) {
+        val isUltraCompact = exactMainIslandWidthDp < 190.dp
+        val isCompact = exactMainIslandWidthDp < 260.dp
+
+        Row(
+            modifier = Modifier
+                .width(exactMainIslandWidthDp)
+                .padding(
+                    horizontal = if (isUltraCompact) 6.dp else 10.dp,
+                    vertical = 6.dp
+                ),
+            horizontalArrangement = Arrangement.spacedBy(if (isUltraCompact) 6.dp else 8.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (isUltraCompact) {
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFFE55353).copy(alpha = 0.16f))
+                        .clickable { controller.cancelActiveTripTrigger++ },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Annulla Viaggio",
+                        tint = Color(0xFFE55353),
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            } else {
+                Surface(
+                    onClick = { controller.cancelActiveTripTrigger++ },
+                    shape = CircleShape,
+                    color = Color(0xFFE55353).copy(alpha = 0.12f),
+                    modifier = Modifier.height(34.dp)
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = if (isCompact) 10.dp else 12.dp)
+                    ) {
+                        Text(
+                            text = if (isCompact) "Annulla" else "Annulla Viaggio",
+                            color = Color(0xFFE55353),
+                            fontSize = if (isCompact) 12.sp else 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
+
+            Surface(
+                onClick = { controller.finishActiveTripTrigger++ },
+                shape = CircleShape,
+                color = accentColor,
+                modifier = Modifier.height(if (isUltraCompact) 32.dp else 34.dp)
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.padding(horizontal = if (isCompact) 12.dp else 14.dp)
+                ) {
+                    Text(
+                        text = if (isCompact) "Termina" else "Termina Viaggio",
+                        color = Color.White,
+                        fontSize = if (isCompact) 12.sp else 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+        }
+    } else {
+        val hasSelection = controller.selectedCount > 0
+        val canStart = hasSelection
+        val isUltraCompact = exactMainIslandWidthDp < 180.dp
+        val showCompactActionIconOnly = isUltraCompact ||
+                (exactMainIslandWidthDp < 205.dp && hasSelection)
+        val iconBtnSize = when {
+            isUltraCompact && hasSelection -> 28.dp
+            isUltraCompact -> 30.dp
+            hasSelection && exactMainIslandWidthDp < 220.dp -> 32.dp
+            else -> 34.dp
+        }
+        val itemSpacing = if (isUltraCompact) 4.dp else 6.dp
+
+        Row(
+            modifier = Modifier
+                .width(exactMainIslandWidthDp)
+                .padding(
+                    horizontal = if (isUltraCompact) 4.dp else 10.dp,
+                    vertical = 6.dp
+                ),
+            horizontalArrangement = Arrangement.spacedBy(itemSpacing, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            androidx.compose.animation.AnimatedVisibility(
+                visible = hasSelection,
+                enter = fadeIn(tween(180)) + expandHorizontally(tween(200)),
+                exit = fadeOut(tween(140)) + shrinkHorizontally(tween(180))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(iconBtnSize)
+                        .clip(CircleShape)
+                        .background(Color(0xFFE55353).copy(alpha = 0.16f))
+                        .clickable { controller.clearSelectionTrigger++ },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Annulla",
+                        tint = Color(0xFFE55353),
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(iconBtnSize)
+                    .clip(CircleShape)
+                    .background(if (controller.isSearchActive) accentColor else themeColors.surfaceSecondary)
+                    .clickable { controller.isSearchActive = !controller.isSearchActive },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Search,
+                    contentDescription = "Cerca",
+                    tint = if (controller.isSearchActive) Color.White else themeColors.textPrimary,
+                    modifier = Modifier.size(if (isUltraCompact) 15.dp else 17.dp)
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(iconBtnSize)
+                    .clip(CircleShape)
+                    .background(themeColors.surfaceSecondary)
+                    .clickable { controller.openCustomizeTrigger++ },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Tune,
+                    contentDescription = "Personalizza Viaggio",
+                    tint = themeColors.textPrimary,
+                    modifier = Modifier.size(if (isUltraCompact) 15.dp else 17.dp)
+                )
+            }
+
+            Surface(
+                onClick = {
+                    if (canStart) {
+                        controller.startTripTrigger++
+                    }
+                },
+                enabled = canStart,
+                shape = CircleShape,
+                color = if (canStart) accentColor else accentColor.copy(alpha = 0.35f),
+                modifier = Modifier
+                    .height(iconBtnSize)
+                    .then(
+                        if (showCompactActionIconOnly) {
+                            Modifier.width(if (isUltraCompact) 32.dp else 44.dp)
+                        } else {
+                            Modifier.wrapContentWidth()
+                        }
+                    )
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.padding(
+                        horizontal = if (showCompactActionIconOnly) 0.dp else 12.dp
+                    )
+                ) {
+                    if (showCompactActionIconOnly) {
+                        Icon(
+                            imageVector = Icons.Outlined.Work,
+                            contentDescription = "Parti",
+                            tint = if (canStart) Color.White else Color.White.copy(alpha = 0.6f),
+                            modifier = Modifier.size(16.dp)
+                        )
+                    } else {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Work,
+                                contentDescription = null,
+                                tint = if (canStart) Color.White else Color.White.copy(alpha = 0.6f),
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = "Parti",
+                                color = if (canStart) Color.White else Color.White.copy(alpha = 0.6f),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
             }
         }
     }

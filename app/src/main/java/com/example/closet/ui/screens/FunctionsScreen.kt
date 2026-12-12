@@ -158,6 +158,7 @@ fun FunctionsScreen(
     onOpenWardrobeAsFunction: () -> Unit = {}
 ) {
     val colors = LocalOneUIColors.current
+    val adaptive = LocalAdaptiveLayoutInfo.current
     val density = LocalDensity.current
     var currentSubScreen by remember { mutableStateOf<FunctionSubScreen?>(null) }
     var isFunctionInfoOpen by remember { mutableStateOf(false) }
@@ -331,20 +332,57 @@ fun FunctionsScreen(
     ) {
         AnimatedContent(
             targetState = currentSubScreen,
+            transitionSpec = {
+                val easing = androidx.compose.animation.core.FastOutSlowInEasing
+                if (targetState != null) {
+                    (slideInHorizontally(tween(300, easing = easing)) { width -> width / 4 } +
+                            fadeIn(tween(280, easing = easing)) +
+                            scaleIn(
+                                initialScale = 0.96f,
+                                animationSpec = tween(300, easing = easing)
+                            ))
+                        .togetherWith(
+                            slideOutHorizontally(tween(240, easing = easing)) { width -> -width / 6 } +
+                                    fadeOut(tween(200, easing = easing)) +
+                                    scaleOut(
+                                        targetScale = 0.96f,
+                                        animationSpec = tween(240, easing = easing)
+                                    )
+                        )
+                } else {
+                    (slideInHorizontally(tween(300, easing = easing)) { width -> -width / 6 } +
+                            fadeIn(tween(260, easing = easing)) +
+                            scaleIn(
+                                initialScale = 0.96f,
+                                animationSpec = tween(300, easing = easing)
+                            ))
+                        .togetherWith(
+                            slideOutHorizontally(tween(260, easing = easing)) { width -> width / 3 } +
+                                    fadeOut(tween(220, easing = easing)) +
+                                    scaleOut(
+                                        targetScale = 0.96f,
+                                        animationSpec = tween(260, easing = easing)
+                                    )
+                        )
+                }
+            },
             label = "functionsSubScreenTransition"
         ) { subScreen ->
             when (subScreen) {
                 null -> {
-                    val fadeColor = colors.backgroundBrush.let {
-                        if (colors.isDark) Color(0xFF121212) else Color(0xFFF7F8FA)
-                    }
                     val topFadeColor = when {
                         viewModel.currentTheme == AppTheme.AMOLED -> Color(0xFF000000)
                         colors.isDark -> Color(0xFF13171E)
                         else -> Color(0xFFF2F4F8)
                     }
+                    val bottomFadeColor = colors.fadeColorBottom
                     val scrollState = rememberScrollState()
                     val topFadeProgress = (scrollState.value.toFloat() / with(density) { 24.dp.toPx() }).coerceIn(0f, 1f)
+                    val bottomFadeAlpha by animateFloatAsState(
+                        targetValue = if (scrollState.canScrollForward) 1f else 0f,
+                        animationSpec = tween(180),
+                        label = "functionsBottomFadeAlpha"
+                    )
 
                     Box(modifier = Modifier.fillMaxSize()) {
                         FunctionsInteractiveList(
@@ -367,14 +405,33 @@ fun FunctionsScreen(
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
                                 .fillMaxWidth()
-                                .height(38.dp)
+                                .height(48.dp)
                                 .graphicsLayer { alpha = topFadeProgress }
                                 .background(
                                     Brush.verticalGradient(
                                         colors = listOf(
+                                            topFadeColor,
                                             topFadeColor.copy(alpha = 0.70f),
-                                            topFadeColor.copy(alpha = 0.30f),
                                             Color.Transparent
+                                        )
+                                    )
+                                )
+                                .zIndex(15f)
+                        )
+
+                        // Sfumatura inferiore morbida in uscita
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .height(80.dp)
+                                .graphicsLayer { alpha = bottomFadeAlpha }
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(
+                                            Color.Transparent,
+                                            bottomFadeColor.copy(alpha = 0.70f),
+                                            bottomFadeColor
                                         )
                                     )
                                 )
@@ -590,6 +647,7 @@ private fun FunctionsInteractiveList(
     onFunctionClick: (FunctionItemDef) -> Unit
 ) {
     val colors = LocalOneUIColors.current
+    val adaptive = LocalAdaptiveLayoutInfo.current
     val density = LocalDensity.current
     val coroutineScope = rememberCoroutineScope()
 
@@ -717,6 +775,49 @@ private fun FunctionsInteractiveList(
 
     val totalHeightDp = (stepDp * baseList.size).coerceAtLeast(0.dp)
 
+    if (adaptive.isWideLayout && !isEditMode) {
+        val cols = adaptive.functionsColumns
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(cols),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = adaptive.headerTopPadding, bottom = 40.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            item(span = { GridItemSpan(cols) }) {
+                Text(
+                    text = "Funzioni",
+                    fontSize = adaptive.titleFontSize,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = colors.textPrimary,
+                    letterSpacing = 0.5.sp,
+                    modifier = Modifier.padding(bottom = 6.dp)
+                )
+            }
+            items(orderedFunctions, key = { it.id }) { def ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(itemHeightDp)
+                        .clip(RoundedCornerShape(22.dp))
+                        .pointerInput(def.id) {
+                            detectTapGestures(
+                                onTap = { onFunctionClick(def) },
+                                onLongPress = { onEnterEditMode() }
+                            )
+                        }
+                ) {
+                    FunctionInteractiveCard(
+                        item = def,
+                        isEditMode = false,
+                        isDragged = false
+                    )
+                }
+            }
+        }
+        return
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -724,11 +825,13 @@ private fun FunctionsInteractiveList(
                 viewportHeightPx = size.height.toFloat()
             }
             .verticalScroll(scrollState)
-            .padding(start = 20.dp, end = 20.dp, top = 20.dp)
+            .padding(start = 20.dp, end = 20.dp, top = adaptive.headerTopPadding),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .then(if (adaptive.isWideLayout) Modifier.widthIn(max = 520.dp) else Modifier)
                 .onSizeChanged { size -> titleSectionHeightPx = size.height.toFloat() }
         ) {
             AnimatedContent(
@@ -741,7 +844,7 @@ private fun FunctionsInteractiveList(
             ) { editMode ->
                 Text(
                     text = if (editMode) "Modifica funzioni" else "Funzioni",
-                    fontSize = 28.sp,
+                    fontSize = adaptive.titleFontSize,
                     fontWeight = FontWeight.ExtraBold,
                     color = colors.textPrimary,
                     letterSpacing = 0.5.sp,
@@ -757,6 +860,7 @@ private fun FunctionsInteractiveList(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
+                .then(if (adaptive.isWideLayout) Modifier.widthIn(max = 520.dp) else Modifier)
                 .height(totalHeightDp)
         ) {
             if (isEditMode && draggedItemId != null && targetHoverIndex in baseList.indices) {

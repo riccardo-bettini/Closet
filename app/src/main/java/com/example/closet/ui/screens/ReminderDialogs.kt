@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.Settings
+import android.view.HapticFeedbackConstants
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.NotificationManagerCompat
@@ -47,6 +48,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -76,12 +78,27 @@ import kotlin.math.roundToInt
 @Composable
 fun ReminderListDialog(
     viewModel: ClosetViewModel,
+    openCreateNewDirectly: Boolean = false,
+    onConsumeOpenCreateNew: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val colors = LocalOneUIColors.current
     val context = LocalContext.current
     var editingReminder by remember { mutableStateOf<ReminderItem?>(null) }
     var isCreatingNew by remember { mutableStateOf(false) }
+
+    LaunchedEffect(openCreateNewDirectly) {
+        if (openCreateNewDirectly) {
+            val defaultTime = LocalTime.now().plusMinutes(5).withSecond(0).withNano(0)
+            editingReminder = ReminderItem(
+                title = "",
+                date = LocalDate.now(),
+                time = defaultTime
+            )
+            isCreatingNew = true
+            onConsumeOpenCreateNew()
+        }
+    }
 
     var hasNotificationPermission by remember {
         mutableStateOf(NotificationManagerCompat.from(context).areNotificationsEnabled())
@@ -112,6 +129,7 @@ fun ReminderListDialog(
             tonalElevation = 8.dp,
             shadowElevation = 16.dp,
             modifier = Modifier
+                .adaptiveDialogWidth()
                 .fillMaxWidth(0.94f)
                 .fillMaxHeight(0.85f)
                 .padding(vertical = 16.dp)
@@ -484,7 +502,7 @@ fun ReminderCardItem(
                                         modifier = Modifier.size(11.dp)
                                     )
                                     Text(
-                                        text = "${reminder.leadTimeMinutes}m prima",
+                                        text = formatLeadTimeCompact(reminder.leadTimeMinutes),
                                         color = colors.accent,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Medium
@@ -576,12 +594,16 @@ fun ReminderEditDialog(
     var selectedTime by remember { mutableStateOf(reminder.time) }
     var recurringDays by remember { mutableStateOf(reminder.recurringDays) }
     var hasLeadTime by remember { mutableStateOf(reminder.hasLeadTime) }
-    var leadTimeMinutes by remember { mutableStateOf(reminder.leadTimeMinutes) }
+    var leadTimeMinutes by remember { mutableIntStateOf(reminder.leadTimeMinutes) }
     var isCustomLeadTime by remember {
         mutableStateOf(reminder.hasLeadTime && reminder.leadTimeMinutes !in listOf(5, 10, 15, 30, 60))
     }
-    var customLeadMinutesText by remember {
-        mutableStateOf(if (isCustomLeadTime) reminder.leadTimeMinutes.toString() else "45")
+    var customLeadMinutes by remember {
+        mutableIntStateOf(
+            if (reminder.hasLeadTime && reminder.leadTimeMinutes !in listOf(5, 10, 15, 30, 60)) {
+                reminder.leadTimeMinutes.coerceIn(5, 23 * 60 + 55)
+            } else 45
+        )
     }
     var leadTimeSound by remember { mutableStateOf(reminder.leadTimeSound) }
     var leadTimeVibration by remember { mutableStateOf(reminder.leadTimeVibration) }
@@ -591,6 +613,7 @@ fun ReminderEditDialog(
     // Dialog native / personalizzate per Data e Ora
     var showDatePicker by remember { mutableStateOf(false) }
     var showTimeWheelPicker by remember { mutableStateOf(false) }
+    var showCustomLeadWheelPicker by remember { mutableStateOf(false) }
 
     val timeFormatter = remember { DateTimeFormatter.ofPattern("HH:mm") }
 
@@ -611,6 +634,7 @@ fun ReminderEditDialog(
             tonalElevation = 8.dp,
             shadowElevation = 16.dp,
             modifier = Modifier
+                .adaptiveDialogWidth()
                 .fillMaxWidth(0.95f)
                 .fillMaxHeight(0.90f)
                 .padding(vertical = 12.dp)
@@ -651,7 +675,7 @@ fun ReminderEditDialog(
                         onClick = {
                             if (isTimeInPast) return@TextButton
                             val finalLead = if (isCustomLeadTime) {
-                                customLeadMinutesText.toIntOrNull()?.coerceAtLeast(1) ?: 15
+                                customLeadMinutes.coerceAtLeast(5)
                             } else leadTimeMinutes
 
                             val updated = reminder.copy(
@@ -1031,8 +1055,17 @@ fun ReminderEditDialog(
 
                                         FilterChip(
                                             selected = isCustomLeadTime,
-                                            onClick = { isCustomLeadTime = true },
-                                            label = { Text("Personalizzato") },
+                                            onClick = {
+                                                isCustomLeadTime = true
+                                                leadTimeMinutes = customLeadMinutes
+                                                showCustomLeadWheelPicker = true
+                                            },
+                                            label = {
+                                                Text(
+                                                    if (isCustomLeadTime) formatLeadTimeCompact(customLeadMinutes).removeSuffix(" prima")
+                                                    else "Personalizzato"
+                                                )
+                                            },
                                             colors = FilterChipDefaults.filterChipColors(
                                                 selectedContainerColor = colors.accentContainer,
                                                 selectedLabelColor = colors.accent
@@ -1040,27 +1073,48 @@ fun ReminderEditDialog(
                                         )
                                     }
 
-                                    // Campo numerico personalizzato se attivo
+                                    // Selettore orologio ore/minuti per preavviso personalizzato
                                     if (isCustomLeadTime) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = colors.dialogBackground,
+                                            border = BorderStroke(1.dp, colors.accent.copy(alpha = 0.45f)),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .clickable { showCustomLeadWheelPicker = true }
                                         ) {
-                                            OutlinedTextField(
-                                                value = customLeadMinutesText,
-                                                onValueChange = { customLeadMinutesText = it.filter { ch -> ch.isDigit() } },
-                                                label = { Text("Minuti di preavviso") },
-                                                singleLine = true,
-                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                                modifier = Modifier.width(160.dp),
-                                                shape = RoundedCornerShape(12.dp)
-                                            )
-                                            Text(
-                                                text = "minuti prima",
-                                                color = colors.textSecondary,
-                                                fontSize = 13.sp
-                                            )
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Outlined.Schedule,
+                                                        contentDescription = null,
+                                                        tint = colors.accent,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                    Text(
+                                                        text = formatLeadTimeFull(customLeadMinutes),
+                                                        color = colors.textPrimary,
+                                                        fontSize = 14.sp,
+                                                        fontWeight = FontWeight.SemiBold
+                                                    )
+                                                }
+                                                Text(
+                                                    text = "Modifica",
+                                                    color = colors.accent,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
                                         }
                                     }
 
@@ -1315,6 +1369,25 @@ fun ReminderEditDialog(
             }
         )
     }
+
+    // Picker durata ore/minuti per preavviso personalizzato
+    if (showCustomLeadWheelPicker) {
+        val initH = (customLeadMinutes / 60).coerceIn(0, 23)
+        val initM = (customLeadMinutes % 60).coerceIn(0, 59)
+        SamsungTimeWheelPickerDialog(
+            initialTime = LocalTime.of(initH, initM),
+            title = "Preavviso personalizzato",
+            minuteStep = 5,
+            onDismiss = { showCustomLeadWheelPicker = false },
+            onConfirm = { pickedTime ->
+                val totalMins = (pickedTime.hour * 60 + pickedTime.minute).coerceAtLeast(5)
+                customLeadMinutes = totalMins
+                leadTimeMinutes = totalMins
+                isCustomLeadTime = true
+                showCustomLeadWheelPicker = false
+            }
+        )
+    }
 }
 
 // =========================================================================
@@ -1325,12 +1398,18 @@ fun ReminderEditDialog(
 fun SamsungTimeWheelPickerDialog(
     initialTime: LocalTime,
     title: String = "Imposta orario",
+    minuteStep: Int = 5,
     onDismiss: () -> Unit,
     onConfirm: (LocalTime) -> Unit
 ) {
     val colors = LocalOneUIColors.current
+    val safeMinuteStep = minuteStep.coerceIn(1, 30)
+    val roundedInitialMinute = remember(initialTime, safeMinuteStep) {
+        if (safeMinuteStep <= 1) initialTime.minute
+        else (((initialTime.minute + safeMinuteStep / 2) / safeMinuteStep) * safeMinuteStep) % 60
+    }
     var selectedHour by remember { mutableIntStateOf(initialTime.hour) }
-    var selectedMinute by remember { mutableIntStateOf(initialTime.minute) }
+    var selectedMinute by remember { mutableIntStateOf(roundedInitialMinute) }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -1343,6 +1422,7 @@ fun SamsungTimeWheelPickerDialog(
             tonalElevation = 8.dp,
             shadowElevation = 18.dp,
             modifier = Modifier
+                .adaptiveDialogWidth()
                 .fillMaxWidth(0.88f)
                 .wrapContentHeight()
                 .padding(16.dp)
@@ -1389,6 +1469,7 @@ fun SamsungTimeWheelPickerDialog(
                         SamsungWheelColumn(
                             maxValue = 24,
                             initialValue = initialTime.hour,
+                            step = 1,
                             itemHeight = itemHeight,
                             containerHeight = containerHeight,
                             onValueChange = { selectedHour = it }
@@ -1407,6 +1488,7 @@ fun SamsungTimeWheelPickerDialog(
                         SamsungWheelColumn(
                             maxValue = 60,
                             initialValue = initialTime.minute,
+                            step = safeMinuteStep,
                             itemHeight = itemHeight,
                             containerHeight = containerHeight,
                             onValueChange = { selectedMinute = it }
@@ -1469,26 +1551,43 @@ fun SamsungTimeWheelPickerDialog(
 fun SamsungWheelColumn(
     maxValue: Int,
     initialValue: Int,
+    step: Int = 1,
     itemHeight: Dp,
     containerHeight: Dp,
     onValueChange: (Int) -> Unit
 ) {
     val colors = LocalOneUIColors.current
+    val context = LocalContext.current
     val density = LocalDensity.current
+    val view = LocalView.current
+    val wheelHapticsEnabled = LocalWheelHapticsEnabled.current
+    val wheelHapticIntensity = LocalWheelHapticIntensity.current
     val itemHeightPx = with(density) { itemHeight.toPx() }
     val coroutineScope = rememberCoroutineScope()
 
-    val animatable = remember { Animatable(initialValue.toFloat()) }
-
-    // Notifica il valore corrente selezionato
-    LaunchedEffect(animatable.value) {
-        val centerIndex = animatable.value.roundToInt()
-        val normalized = ((centerIndex % maxValue) + maxValue) % maxValue
-        onValueChange(normalized)
+    val safeStep = step.coerceAtLeast(1)
+    val slotCount = (maxValue / safeStep).coerceAtLeast(1)
+    val initialSlot = remember(initialValue, safeStep, slotCount) {
+        if (safeStep <= 1) ((initialValue % slotCount) + slotCount) % slotCount
+        else (((initialValue + safeStep / 2) / safeStep) % slotCount + slotCount) % slotCount
     }
+
+    val animatable = remember { Animatable(initialSlot.toFloat()) }
+    var lastHapticIndex by remember { mutableIntStateOf(initialSlot) }
 
     val currentValue = animatable.value
     val centerIndex = currentValue.roundToInt()
+
+    LaunchedEffect(centerIndex) {
+        if (centerIndex != lastHapticIndex) {
+            lastHapticIndex = centerIndex
+            if (wheelHapticsEnabled) {
+                performCustomTickHaptic(context, view, wheelHapticIntensity)
+            }
+        }
+        val normalizedSlot = ((centerIndex % slotCount) + slotCount) % slotCount
+        onValueChange((normalizedSlot * safeStep) % maxValue)
+    }
 
     Box(
         modifier = Modifier
@@ -1521,9 +1620,10 @@ fun SamsungWheelColumn(
         contentAlignment = Alignment.Center
     ) {
         // Disegna 5 elementi attorno al centro (-2, -1, 0, 1, 2)
-        for (step in -2..2) {
-            val itemIndex = centerIndex + step
-            val displayValue = ((itemIndex % maxValue) + maxValue) % maxValue
+        for (offsetStep in -2..2) {
+            val itemIndex = centerIndex + offsetStep
+            val normalizedSlot = ((itemIndex % slotCount) + slotCount) % slotCount
+            val displayValue = (normalizedSlot * safeStep) % maxValue
             val diffFromCenter = itemIndex - currentValue
             val yOffsetPx = diffFromCenter * itemHeightPx
 
@@ -1550,7 +1650,7 @@ fun SamsungWheelColumn(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null
                         ) {
-                            if (step != 0) {
+                            if (offsetStep != 0) {
                                 coroutineScope.launch {
                                     animatable.animateTo(
                                         targetValue = itemIndex.toFloat(),
@@ -1579,6 +1679,28 @@ fun SamsungWheelColumn(
 // =========================================================================
 // HELPER FUNZIONI E LABELS
 // =========================================================================
+
+fun formatLeadTimeCompact(minutes: Int): String {
+    val safe = minutes.coerceAtLeast(1)
+    val h = safe / 60
+    val m = safe % 60
+    return when {
+        h == 0 -> "${m}m prima"
+        m == 0 -> "${h}h prima"
+        else -> "${h}h ${m}m prima"
+    }
+}
+
+fun formatLeadTimeFull(minutes: Int): String {
+    val safe = minutes.coerceAtLeast(1)
+    val h = safe / 60
+    val m = safe % 60
+    return when {
+        h == 0 -> "$m minuti prima"
+        m == 0 -> if (h == 1) "1 ora prima" else "$h ore prima"
+        else -> "$h h $m min prima"
+    }
+}
 
 fun formatRecurringDays(days: Set<Int>): String {
     if (days.isEmpty() || days.size == 7) return "Tutti i giorni"

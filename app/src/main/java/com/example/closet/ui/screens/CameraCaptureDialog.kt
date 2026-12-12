@@ -13,6 +13,15 @@ import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -48,6 +57,8 @@ import androidx.exifinterface.media.ExifInterface
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 fun cropToSquare(context: Context, sourceUri: Uri): Uri {
     return try {
@@ -103,8 +114,26 @@ fun OneUICameraCaptureDialog(
     onDismiss: () -> Unit,
     onPhotoCaptured: (Uri) -> Unit
 ) {
+    val coroutineScope = rememberCoroutineScope()
+    var isVisible by remember { mutableStateOf(false) }
+    var isClosing by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        isVisible = true
+    }
+
+    fun closeWithAnimation(afterClose: () -> Unit) {
+        if (isClosing) return
+        isClosing = true
+        isVisible = false
+        coroutineScope.launch {
+            delay(220)
+            afterClose()
+        }
+    }
+
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { closeWithAnimation(onDismiss) },
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
             decorFitsSystemWindows = false
@@ -113,6 +142,7 @@ fun OneUICameraCaptureDialog(
         val context = LocalContext.current
         val lifecycleOwner = LocalLifecycleOwner.current
         val colors = LocalOneUIColors.current
+        val adaptive = rememberAdaptiveLayoutInfo()
 
         var lensFacing by remember { mutableIntStateOf(CameraSelector.LENS_FACING_BACK) }
         var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
@@ -171,65 +201,51 @@ fun OneUICameraCaptureDialog(
             }, ContextCompat.getMainExecutor(context))
         }
 
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black)
-                .windowInsetsPadding(WindowInsets.systemBars)
+        AnimatedVisibility(
+            visible = isVisible,
+            enter = fadeIn(tween(260, easing = FastOutSlowInEasing)) +
+                    slideInVertically(tween(280, easing = FastOutSlowInEasing)) { it / 10 } +
+                    scaleIn(initialScale = 0.94f, animationSpec = tween(280, easing = FastOutSlowInEasing)),
+            exit = fadeOut(tween(200, easing = FastOutSlowInEasing)) +
+                    slideOutVertically(tween(220, easing = FastOutSlowInEasing)) { it / 10 } +
+                    scaleOut(targetScale = 0.94f, animationSpec = tween(220, easing = FastOutSlowInEasing)),
+            modifier = Modifier.fillMaxSize()
         ) {
-            Column(
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.SpaceBetween,
-                horizontalAlignment = Alignment.CenterHorizontally
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+                    .windowInsetsPadding(WindowInsets.systemBars)
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 16.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Default.Close, contentDescription = "Chiudi", tint = Color.White)
-                    }
-                    Text("Scatto 1:1", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    Spacer(modifier = Modifier.size(48.dp))
-                }
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(1f)
-                        .padding(horizontal = 12.dp)
-                        .clip(RoundedCornerShape(26.dp))
-                        .border(2.dp, colors.accent, RoundedCornerShape(26.dp))
-                        .pointerInput(Unit) {
-                            detectTransformGestures { _, _, zoom, _ ->
-                                cameraControl?.let { control ->
-                                    val targetZoom = (currentZoomRatio * zoom).coerceIn(minZoomRatio, maxZoomRatio)
-                                    control.setZoomRatio(targetZoom)
+                @Composable
+                fun CameraPreviewFrame(modifier: Modifier) {
+                    Box(
+                        modifier = modifier
+                            .clip(RoundedCornerShape(26.dp))
+                            .border(2.dp, colors.accent, RoundedCornerShape(26.dp))
+                            .pointerInput(Unit) {
+                                detectTransformGestures { _, _, zoom, _ ->
+                                    cameraControl?.let { control ->
+                                        val targetZoom = (currentZoomRatio * zoom).coerceIn(minZoomRatio, maxZoomRatio)
+                                        control.setZoomRatio(targetZoom)
+                                    }
                                 }
                             }
-                        }
-                ) {
-                    AndroidView(
-                        factory = { ctx ->
-                            PreviewView(ctx).apply {
-                                implementationMode = PreviewView.ImplementationMode.COMPATIBLE
-                                scaleType = PreviewView.ScaleType.FILL_CENTER
-                            }.also { previewViewRef = it }
-                        },
-                        modifier = Modifier.fillMaxSize()
-                    )
+                    ) {
+                        AndroidView(
+                            factory = { ctx ->
+                                PreviewView(ctx).apply {
+                                    implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                                    scaleType = PreviewView.ScaleType.FILL_CENTER
+                                }.also { previewViewRef = it }
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 }
 
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 32.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(20.dp)
-                ) {
+                @Composable
+                fun CameraZoomRow() {
                     Surface(
                         shape = CircleShape,
                         color = Color.Black.copy(alpha = 0.55f),
@@ -261,6 +277,199 @@ fun OneUICameraCaptureDialog(
                             }
                         }
                     }
+                }
+
+                @Composable
+                fun CameraShutterButton() {
+                    Box(
+                        modifier = Modifier
+                            .size(80.dp)
+                            .clip(CircleShape)
+                            .border(4.dp, Color.White, CircleShape)
+                            .clickable(enabled = !isCapturing) {
+                                val capture = imageCapture ?: return@clickable
+                                isCapturing = true
+
+                                capture.takePicture(
+                                    ContextCompat.getMainExecutor(context),
+                                    object : ImageCapture.OnImageCapturedCallback() {
+                                        override fun onCaptureSuccess(image: ImageProxy) {
+                                            try {
+                                                val buffer: ByteBuffer = image.planes[0].buffer
+                                                val bytes = ByteArray(buffer.remaining())
+                                                buffer.get(bytes)
+                                                val rawBitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+
+                                                val rotationDegrees = image.imageInfo.rotationDegrees
+                                                val matrix = Matrix().apply {
+                                                    if (rotationDegrees != 0) postRotate(rotationDegrees.toFloat())
+                                                    if (lensFacing == CameraSelector.LENS_FACING_FRONT) postScale(-1f, 1f)
+                                                }
+                                                val orientedBitmap = Bitmap.createBitmap(rawBitmap, 0, 0, rawBitmap.width, rawBitmap.height, matrix, true)
+                                                if (orientedBitmap != rawBitmap) rawBitmap.recycle()
+
+                                                val edge = minOf(orientedBitmap.width, orientedBitmap.height)
+                                                val xOffset = (orientedBitmap.width - edge) / 2
+                                                val yOffset = (orientedBitmap.height - edge) / 2
+                                                val squareBitmap = Bitmap.createBitmap(orientedBitmap, xOffset, yOffset, edge, edge)
+                                                if (squareBitmap != orientedBitmap) orientedBitmap.recycle()
+
+                                                val maxEdge = 1080
+                                                val finalSquare = if (edge > maxEdge) {
+                                                    Bitmap.createScaledBitmap(squareBitmap, maxEdge, maxEdge, true).also {
+                                                        if (it != squareBitmap) squareBitmap.recycle()
+                                                    }
+                                                } else {
+                                                    squareBitmap
+                                                }
+
+                                                val tempFile = File.createTempFile("photo_1_1_", ".jpg", context.cacheDir)
+                                                val outStream = FileOutputStream(tempFile)
+                                                finalSquare.compress(Bitmap.CompressFormat.JPEG, 88, outStream)
+                                                outStream.flush()
+                                                outStream.close()
+
+                                                val capturedUri = Uri.fromFile(tempFile)
+                                                closeWithAnimation { onPhotoCaptured(capturedUri) }
+                                            } catch (_: Exception) {
+                                                isCapturing = false
+                                            } finally {
+                                                image.close()
+                                            }
+                                        }
+
+                                        override fun onError(exception: ImageCaptureException) {
+                                            isCapturing = false
+                                        }
+                                    }
+                                )
+                            }
+                            .padding(6.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(CircleShape)
+                                .background(if (isCapturing) colors.accent else Color.White)
+                        )
+                    }
+                }
+
+                @Composable
+                fun CameraFlipButton() {
+                    IconButton(
+                        onClick = {
+                            lensFacing = if (lensFacing == CameraSelector.LENS_FACING_BACK) CameraSelector.LENS_FACING_FRONT else CameraSelector.LENS_FACING_BACK
+                        },
+                        modifier = Modifier
+                            .size(52.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.15f))
+                    ) {
+                        Icon(Icons.Outlined.FlipCameraAndroid, contentDescription = "Cambia fotocamera", tint = Color.White, modifier = Modifier.size(26.dp))
+                    }
+                }
+
+                if (adaptive.isWideLayout) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CameraPreviewFrame(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .aspectRatio(1f)
+                            )
+                        }
+
+                        Column(
+                            modifier = Modifier
+                                .width(132.dp)
+                                .fillMaxHeight()
+                                .padding(vertical = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = Color.Black.copy(alpha = 0.55f),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                                modifier = Modifier.size(42.dp)
+                            ) {
+                                IconButton(onClick = { closeWithAnimation(onDismiss) }) {
+                                    Icon(Icons.Default.Close, contentDescription = "Chiudi", tint = Color.White, modifier = Modifier.size(20.dp))
+                                }
+                            }
+                            CameraZoomRow()
+                            CameraShutterButton()
+                            CameraFlipButton()
+                        }
+                    }
+                } else {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.SpaceBetween,
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 16.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.55f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                            modifier = Modifier.size(42.dp)
+                        ) {
+                            IconButton(onClick = { closeWithAnimation(onDismiss) }) {
+                                Icon(Icons.Default.Close, contentDescription = "Chiudi", tint = Color.White, modifier = Modifier.size(20.dp))
+                            }
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.55f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f))
+                        ) {
+                            Text(
+                                text = "SCATTO 1:1",
+                                color = Color.White,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 0.6.sp,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.size(42.dp))
+                    }
+
+                CameraPreviewFrame(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(1f)
+                        .padding(horizontal = 12.dp)
+                )
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 32.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(20.dp)
+                ) {
+                    CameraZoomRow()
 
                     Row(
                         modifier = Modifier
@@ -269,94 +478,15 @@ fun OneUICameraCaptureDialog(
                         horizontalArrangement = Arrangement.SpaceAround,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(
-                            onClick = {
-                                lensFacing = if (lensFacing == CameraSelector.LENS_FACING_BACK) CameraSelector.LENS_FACING_FRONT else CameraSelector.LENS_FACING_BACK
-                            },
-                            modifier = Modifier
-                                .size(52.dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.15f))
-                        ) {
-                            Icon(Icons.Outlined.FlipCameraAndroid, contentDescription = "Cambia fotocamera", tint = Color.White, modifier = Modifier.size(26.dp))
-                        }
+                        CameraFlipButton()
 
-                        Box(
-                            modifier = Modifier
-                                .size(80.dp)
-                                .clip(CircleShape)
-                                .border(4.dp, Color.White, CircleShape)
-                                .clickable(enabled = !isCapturing) {
-                                    val capture = imageCapture ?: return@clickable
-                                    isCapturing = true
-
-                                    capture.takePicture(
-                                        ContextCompat.getMainExecutor(context),
-                                        object : ImageCapture.OnImageCapturedCallback() {
-                                            override fun onCaptureSuccess(image: ImageProxy) {
-                                                try {
-                                                    val buffer: ByteBuffer = image.planes[0].buffer
-                                                    val bytes = ByteArray(buffer.remaining())
-                                                    buffer.get(bytes)
-                                                    val rawBitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-
-                                                    val rotationDegrees = image.imageInfo.rotationDegrees
-                                                    val matrix = Matrix().apply {
-                                                        if (rotationDegrees != 0) postRotate(rotationDegrees.toFloat())
-                                                        if (lensFacing == CameraSelector.LENS_FACING_FRONT) postScale(-1f, 1f)
-                                                    }
-                                                    val orientedBitmap = Bitmap.createBitmap(rawBitmap, 0, 0, rawBitmap.width, rawBitmap.height, matrix, true)
-                                                    if (orientedBitmap != rawBitmap) rawBitmap.recycle()
-
-                                                    val edge = minOf(orientedBitmap.width, orientedBitmap.height)
-                                                    val xOffset = (orientedBitmap.width - edge) / 2
-                                                    val yOffset = (orientedBitmap.height - edge) / 2
-                                                    val squareBitmap = Bitmap.createBitmap(orientedBitmap, xOffset, yOffset, edge, edge)
-                                                    if (squareBitmap != orientedBitmap) orientedBitmap.recycle()
-
-                                                    val maxEdge = 1080
-                                                    val finalSquare = if (edge > maxEdge) {
-                                                        Bitmap.createScaledBitmap(squareBitmap, maxEdge, maxEdge, true).also {
-                                                            if (it != squareBitmap) squareBitmap.recycle()
-                                                        }
-                                                    } else {
-                                                        squareBitmap
-                                                    }
-
-                                                    val tempFile = File.createTempFile("photo_1_1_", ".jpg", context.cacheDir)
-                                                    val outStream = FileOutputStream(tempFile)
-                                                    finalSquare.compress(Bitmap.CompressFormat.JPEG, 88, outStream)
-                                                    outStream.flush()
-                                                    outStream.close()
-
-                                                    onPhotoCaptured(Uri.fromFile(tempFile))
-                                                } catch (_: Exception) {
-                                                    isCapturing = false
-                                                } finally {
-                                                    image.close()
-                                                }
-                                            }
-
-                                            override fun onError(exception: ImageCaptureException) {
-                                                isCapturing = false
-                                            }
-                                        }
-                                    )
-                                }
-                                .padding(6.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .clip(CircleShape)
-                                    .background(if (isCapturing) colors.accent else Color.White)
-                            )
-                        }
+                        CameraShutterButton()
 
                         Spacer(modifier = Modifier.size(52.dp))
                     }
                 }
+            }
+            }
             }
         }
     }

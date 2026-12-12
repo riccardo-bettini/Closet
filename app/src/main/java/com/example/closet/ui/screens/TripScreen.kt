@@ -3,11 +3,15 @@
 package com.example.closet.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -25,8 +29,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.KeyboardReturn
 import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.Inventory2
+import androidx.compose.material.icons.outlined.LocalLaundryService
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Work
@@ -40,6 +49,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -52,8 +62,13 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle as ComposeTextStyle
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.spring
@@ -70,19 +85,40 @@ import java.time.Instant
 import java.util.Locale
 import java.time.format.DateTimeFormatter
 
+@Stable
+class TripDockedController {
+    var isSearchActive by mutableStateOf(false)
+    var hasActiveTrip by mutableStateOf(false)
+    var selectedCount by mutableIntStateOf(0)
+    var clearSelectionTrigger by mutableIntStateOf(0)
+    var openCustomizeTrigger by mutableIntStateOf(0)
+    var startTripTrigger by mutableIntStateOf(0)
+    var cancelActiveTripTrigger by mutableIntStateOf(0)
+    var finishActiveTripTrigger by mutableIntStateOf(0)
+}
+
 @Composable
 fun TripScreen(
     viewModel: ClosetViewModel,
-    onBack: () -> Unit
+    onBack: (() -> Unit)? = null,
+    dockedController: TripDockedController? = null
 ) {
     val colors = LocalOneUIColors.current
+    val adaptive = LocalAdaptiveLayoutInfo.current
     val closets = viewModel.availableClosets
     val activeTrip = viewModel.activeTrip
     val tripAccent = if (viewModel.useDistinctFunctionColors) Color(0xFF8B5CF6) else colors.accent
 
     var selectedClosetFilter by remember { mutableStateOf<String?>("Tutti gli armadi") }
     var viewMode by remember { mutableStateOf(ViewMode.GRID) }
-    var isSearchActive by remember { mutableStateOf(false) }
+    var localSearchActive by remember { mutableStateOf(false) }
+    val isSearchActive = if (dockedController != null) dockedController.isSearchActive else localSearchActive
+    fun setSearchActiveState(value: Boolean) {
+        localSearchActive = value
+        if (dockedController != null) {
+            dockedController.isSearchActive = value
+        }
+    }
     var searchQuery by remember { mutableStateOf("") }
     var filterTags by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showCustomizeSheet by remember { mutableStateOf(false) }
@@ -103,19 +139,19 @@ fun TripScreen(
 
     val handleBack: () -> Unit = {
         if (isSearchActive) {
-            isSearchActive = false
+            setSearchActiveState(false)
             searchQuery = ""
             filterTags = emptySet()
         } else if (activeTrip != null) {
-            onBack()
-        } else if (selectedQuantities.isNotEmpty()) {
+            onBack?.invoke()
+        } else if (selectedQuantities.isNotEmpty() && onBack != null) {
             showExitDialog = true
         } else {
-            onBack()
+            onBack?.invoke()
         }
     }
 
-    BackHandler(enabled = true) {
+    BackHandler(enabled = onBack != null || isSearchActive) {
         handleBack()
     }
 
@@ -147,20 +183,65 @@ fun TripScreen(
         selectedQuantities.values.sum()
     }
 
+    val isDockedTripMode = dockedController != null
+    LaunchedEffect(activeTrip, totalSelectedPieces, isDockedTripMode) {
+        if (isDockedTripMode) {
+            dockedController?.hasActiveTrip = activeTrip != null
+            dockedController?.selectedCount = totalSelectedPieces
+        }
+    }
+
+    LaunchedEffect(dockedController?.clearSelectionTrigger, isDockedTripMode) {
+        val trigger = dockedController?.clearSelectionTrigger ?: 0
+        if (isDockedTripMode && trigger > 0) {
+            viewModel.savedTripSelections.clear()
+            selectedQuantities.clear()
+        }
+    }
+
+    LaunchedEffect(dockedController?.openCustomizeTrigger, isDockedTripMode) {
+        val trigger = dockedController?.openCustomizeTrigger ?: 0
+        if (isDockedTripMode && trigger > 0) {
+            showCustomizeSheet = true
+        }
+    }
+
+    LaunchedEffect(dockedController?.startTripTrigger, isDockedTripMode) {
+        val trigger = dockedController?.startTripTrigger ?: 0
+        if (isDockedTripMode && trigger > 0 && totalSelectedPieces > 0) {
+            viewModel.startTrip(selectedQuantities.toMap())
+            viewModel.savedTripSelections.clear()
+            selectedQuantities.clear()
+        }
+    }
+
+    LaunchedEffect(dockedController?.cancelActiveTripTrigger, isDockedTripMode) {
+        val trigger = dockedController?.cancelActiveTripTrigger ?: 0
+        if (isDockedTripMode && trigger > 0 && activeTrip != null) {
+            showCancelTripConfirmDialog = true
+        }
+    }
+
+    LaunchedEffect(dockedController?.finishActiveTripTrigger, isDockedTripMode) {
+        val trigger = dockedController?.finishActiveTripTrigger ?: 0
+        if (isDockedTripMode && trigger > 0 && activeTrip != null) {
+            viewModel.finishTrip(activeTrip)
+        }
+    }
+
     val topFadeColor = when {
         viewModel.currentTheme == AppTheme.AMOLED -> Color.Black
         colors.isDark -> Color(0xFF13171E)
         else -> Color(0xFFF2F4F8)
     }
-    val bottomFadeColor = when {
-        viewModel.currentTheme == AppTheme.AMOLED -> Color.Black
-        colors.isDark -> colors.fadeColorBottom
-        else -> Color(0xFFE8EBF0)
-    }
+    val bottomFadeColor = colors.fadeColorBottom
 
     val gridState = rememberLazyGridState()
     val listState = rememberLazyListState()
-    val isScrolled = if (viewMode == ViewMode.GRID) {
+    val activeTripListState = rememberLazyListState()
+    val isScrolled = if (activeTrip != null) {
+        activeTripListState.firstVisibleItemIndex > 0 || activeTripListState.firstVisibleItemScrollOffset > 4
+    } else if (viewMode == ViewMode.GRID) {
         gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 4
     } else {
         listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 4
@@ -170,14 +251,17 @@ fun TripScreen(
         animationSpec = tween(180),
         label = "tripTopFadeAlpha"
     )
+    val activeTripBottomFadeAlpha by animateFloatAsState(
+        targetValue = if (activeTripListState.canScrollForward) 1f else 0f,
+        animationSpec = tween(180),
+        label = "activeTripBottomFadeAlpha"
+    )
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Transparent)
     ) {
-
-
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -186,24 +270,61 @@ fun TripScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 8.dp),
+                    .heightIn(min = 40.dp)
+                    .padding(bottom = 14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Spacer(modifier = Modifier.width(52.dp))
+                AnimatedVisibility(
+                    visible = onBack != null,
+                    enter = fadeIn(tween(200)) + expandHorizontally(tween(220)),
+                    exit = fadeOut(tween(160)) + shrinkHorizontally(tween(200))
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Surface(
+                            shape = CircleShape,
+                            color = colors.surfaceSecondary,
+                            border = BorderStroke(0.5.dp, colors.cardBorder),
+                            tonalElevation = 4.dp,
+                            shadowElevation = 6.dp,
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            IconButton(
+                                onClick = handleBack,
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = "Torna alle funzioni",
+                                    tint = tripAccent,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(14.dp))
+                    }
+                }
 
-                Column {
-                    Text(
-                        text = "Viaggio",
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = colors.textPrimary,
-                        letterSpacing = 0.5.sp
-                    )
-                    if (activeTrip != null) {
+                Text(
+                    text = "Viaggio",
+                    fontSize = adaptive.titleFontSize,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = colors.textPrimary,
+                    letterSpacing = 0.5.sp
+                )
+
+                if (activeTrip != null) {
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Surface(
+                        shape = CircleShape,
+                        color = tripAccent.copy(alpha = 0.16f),
+                        border = BorderStroke(0.8.dp, tripAccent.copy(alpha = 0.4f))
+                    ) {
                         Text(
-                            text = "Viaggio in corso: ${activeTrip.name}",
-                            fontSize = 12.sp,
-                            color = colors.accent
+                            text = "In corso",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = tripAccent,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
                         )
                     }
                 }
@@ -226,193 +347,461 @@ fun TripScreen(
                     val hours = remaining / 3600000L
                     val minutes = (remaining % 3600000L) / 60000L
                     val seconds = (remaining % 60000L) / 1000L
-                    String.format("%02d:%02d:%02d", hours, minutes, seconds)
-                } else "Tempo indeterminato"
+                    String.format(Locale.ROOT, "%02d:%02d:%02d", hours, minutes, seconds)
+                } else "Senza scadenza"
 
+                val totalPackedPieces = remember(activeTrip.items) {
+                    activeTrip.items.sumOf { it.quantity }
+                }
+
+                val tripProgress = if (activeTrip.endTimeMillis != null && activeTrip.endTimeMillis > activeTrip.startTimeMillis) {
+                    val total = (activeTrip.endTimeMillis - activeTrip.startTimeMillis).toFloat()
+                    val elapsed = (currentMillis - activeTrip.startTimeMillis).coerceAtLeast(0L).toFloat()
+                    (elapsed / total).coerceIn(0f, 1f)
+                } else null
+
+                // Hero Card Viaggio Attivo (One UI 9)
+                @Composable
+                fun TripHeroCard(modifier: Modifier = Modifier) {
                 Surface(
-                    shape = RoundedCornerShape(22.dp),
+                    shape = RoundedCornerShape(24.dp),
                     color = colors.cardBackground,
-                    border = BorderStroke(1.dp, tripAccent.copy(alpha = 0.6f)),
+                    border = BorderStroke(1.2.dp, tripAccent.copy(alpha = 0.5f)),
                     tonalElevation = 4.dp,
-                    shadowElevation = 4.dp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 10.dp)
+                    shadowElevation = 8.dp,
+                    modifier = modifier
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Surface(shape = CircleShape, color = tripAccent.copy(alpha = 0.2f)) {
-                                Text(
-                                    text = "⏳ $countdownStr",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = tripAccent,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(tripAccent.copy(alpha = 0.18f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Work,
+                                        contentDescription = null,
+                                        tint = tripAccent,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                                Column {
+                                    Text(
+                                        text = activeTrip.name.ifBlank { "Valigia Viaggio" },
+                                        fontSize = 15.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = colors.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "$totalPackedPieces capi in valigia",
+                                        fontSize = 12.sp,
+                                        color = colors.textSecondary
+                                    )
+                                }
                             }
-                            Text(
-                                text = "${activeTrip.items.sumOf { it.quantity }} capi in valigia",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = colors.textPrimary
-                            )
+
+                            Spacer(modifier = Modifier.width(8.dp))
+
+                            // Countdown Pill
+                            Surface(
+                                shape = CircleShape,
+                                color = tripAccent.copy(alpha = 0.16f),
+                                border = BorderStroke(0.8.dp, tripAccent.copy(alpha = 0.4f))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Schedule,
+                                        contentDescription = null,
+                                        tint = tripAccent,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = countdownStr,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = tripAccent
+                                    )
+                                }
+                            }
                         }
 
-                        Text(
-                            text = "Regola di fine viaggio:",
-                            fontSize = 11.5.sp,
-                            color = colors.textSecondary
-                        )
-                        Text(
-                            text = when (activeTrip.endAction) {
-                                TripEndAction.RETURN_TO_ORIGIN -> "I capi torneranno ciascuno nella posizione di partenza"
-                                TripEndAction.GO_TO_CLOSET -> "I capi andranno in: ${activeTrip.targetCloset ?: "Armadio specifico"}"
-                                TripEndAction.GO_TO_LAUNDRY -> "I capi entreranno direttamente in Panni (${activeTrip.laundryDurationHours}h ${activeTrip.laundryDurationMinutes}m)"
-                            },
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = colors.textPrimary
-                        )
-                    }
-                }
+                        if (tripProgress != null) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(5.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.surfaceSecondary)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxHeight()
+                                        .fillMaxWidth(tripProgress.coerceAtLeast(0.02f))
+                                        .clip(CircleShape)
+                                        .background(tripAccent)
+                                )
+                            }
+                        }
 
-                Text(
-                    text = "Capi presenti nella valigia:",
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = colors.textPrimary,
-                    modifier = Modifier.padding(vertical = 4.dp)
-                )
-
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    contentPadding = PaddingValues(bottom = 90.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(activeTrip.items, key = { it.itemId }) { tripItem ->
+                        // Visualizzatore Percorso & Regola di rientro
                         Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = colors.cardBackground,
+                            shape = RoundedCornerShape(16.dp),
+                            color = colors.surfaceSecondary,
                             border = BorderStroke(0.5.dp, colors.cardBorder),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Row(
+                            Column(
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Row(
+                                    modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    modifier = Modifier.weight(1f)
+                                    horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(42.dp)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(colors.surfaceSecondary),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        if (tripItem.imageUri != null) {
-                                            Image(
-                                                painter = rememberOptimizedPainter(tripItem.imageUri, 84),
-                                                contentDescription = null,
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier.fillMaxSize()
-                                            )
-                                        } else if (!tripItem.emoji.isNullOrBlank()) {
-                                            Text(normalizeEmoji(tripItem.emoji) ?: tripItem.emoji.orEmpty(), fontSize = 22.sp)
-                                        } else {
-                                            Icon(Icons.Default.Checkroom, contentDescription = null, tint = tripAccent, modifier = Modifier.size(20.dp))
-                                        }
-                                    }
-
-                                    Column {
-                                        Text(tripItem.itemName, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
-                                        Text("Da: ${tripItem.originalCloset}${if (tripItem.originalFolder != null) " • 📁 ${tripItem.originalFolder}" else ""}", fontSize = 11.5.sp, color = colors.textSecondary)
-                                    }
+                                    Text(
+                                        text = "Dagli Armadi",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = colors.textPrimary
+                                    )
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                        contentDescription = null,
+                                        tint = tripAccent,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "In Valigia",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = tripAccent
+                                    )
                                 }
 
-                                if (tripItem.isCountable) {
-                                    Text("x${tripItem.quantity}", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = tripAccent)
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(0.5.dp)
+                                        .background(colors.cardBorder.copy(alpha = 0.7f))
+                                )
+
+                                val ruleIcon = when (activeTrip.endAction) {
+                                    TripEndAction.RETURN_TO_ORIGIN -> Icons.AutoMirrored.Filled.KeyboardReturn
+                                    TripEndAction.GO_TO_CLOSET -> Icons.Outlined.Inventory2
+                                    TripEndAction.GO_TO_LAUNDRY -> Icons.Outlined.LocalLaundryService
+                                }
+                                val ruleText = when (activeTrip.endAction) {
+                                    TripEndAction.RETURN_TO_ORIGIN -> "Al rientro: ritorno nella posizione di partenza"
+                                    TripEndAction.GO_TO_CLOSET -> "Al rientro: tutti i capi in ${activeTrip.targetCloset ?: "Armadio specifico"}"
+                                    TripEndAction.GO_TO_LAUNDRY -> "Al rientro: nei Panni (${activeTrip.laundryDurationHours}h ${activeTrip.laundryDurationMinutes}m)"
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = ruleIcon,
+                                        contentDescription = null,
+                                        tint = tripAccent,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = ruleText,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = colors.textPrimary
+                                    )
                                 }
                             }
                         }
                     }
                 }
+                }
+
+                @Composable
+                fun TripPackedListArea(modifier: Modifier = Modifier) {
+                Column(modifier = modifier) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Capi in valigia",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.textSecondary
+                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = colors.surfaceSecondary,
+                        border = BorderStroke(0.5.dp, colors.cardBorder)
+                    ) {
+                        Text(
+                            text = "${activeTrip.items.size} elementi",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.textSecondary,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                ) {
+                    LazyColumn(
+                        state = activeTripListState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(top = 4.dp, bottom = 104.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        items(activeTrip.items, key = { it.itemId }) { tripItem ->
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = colors.cardBackground,
+                                border = BorderStroke(0.8.dp, colors.cardBorder),
+                                tonalElevation = 2.dp,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(46.dp)
+                                                .clip(RoundedCornerShape(13.dp))
+                                                .background(colors.surfaceSecondary),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            if (tripItem.imageUri != null) {
+                                                Image(
+                                                    painter = rememberOptimizedPainter(tripItem.imageUri, 92),
+                                                    contentDescription = null,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize()
+                                                )
+                                            } else if (!tripItem.emoji.isNullOrBlank()) {
+                                                Text(normalizeEmoji(tripItem.emoji) ?: tripItem.emoji.orEmpty(), fontSize = 22.sp)
+                                            } else {
+                                                Icon(Icons.Default.Checkroom, contentDescription = null, tint = tripAccent, modifier = Modifier.size(20.dp))
+                                            }
+                                        }
+
+                                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text(
+                                                text = tripItem.itemName,
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = colors.textPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "${tripItem.originalCloset}${if (tripItem.originalFolder != null) " • ${tripItem.originalFolder}" else ""}",
+                                                fontSize = 11.5.sp,
+                                                color = colors.textSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+
+                                    if (tripItem.isCountable) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = tripAccent.copy(alpha = 0.14f)
+                                        ) {
+                                            Text(
+                                                text = "×${tripItem.quantity}",
+                                                fontSize = 12.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = tripAccent,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .height(28.dp)
+                            .graphicsLayer { alpha = topFadeAlpha }
+                            .background(Brush.verticalGradient(listOf(topFadeColor, topFadeColor.copy(alpha = 0.6f), Color.Transparent)))
+                            .zIndex(10f)
+                    )
+
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .graphicsLayer { alpha = activeTripBottomFadeAlpha }
+                            .background(Brush.verticalGradient(listOf(Color.Transparent, bottomFadeColor.copy(alpha = 0.65f), bottomFadeColor)))
+                            .zIndex(10f)
+                    )
+                }
+                }
+                }
+
+                if (adaptive.isWideLayout) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(0.45f)
+                                .fillMaxHeight()
+                                .verticalScroll(rememberScrollState())
+                                .padding(bottom = 90.dp)
+                        ) {
+                            TripHeroCard(modifier = Modifier.fillMaxWidth())
+                        }
+                        TripPackedListArea(
+                            modifier = Modifier
+                                .weight(0.55f)
+                                .fillMaxHeight()
+                        )
+                    }
+                } else {
+                    TripHeroCard(modifier = Modifier.fillMaxWidth())
+                    Spacer(modifier = Modifier.height(14.dp))
+                    TripPackedListArea(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    )
+                }
             } else {
+                // Selettore Armadi a Capsule (One UI 9)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState())
-                        .padding(vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        .padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     val filterOptions = listOf("Tutti gli armadi") + closets
                     filterOptions.forEach { cl ->
                         val isSel = (selectedClosetFilter == cl)
+                        val chipBg by animateColorAsState(
+                            targetValue = if (isSel) tripAccent else colors.surfaceSecondary,
+                            animationSpec = tween(180),
+                            label = "tripClosetChipBg"
+                        )
+                        val chipBorder by animateColorAsState(
+                            targetValue = if (isSel) tripAccent else colors.cardBorder,
+                            animationSpec = tween(180),
+                            label = "tripClosetChipBorder"
+                        )
                         Surface(
                             shape = CircleShape,
-                            color = if (isSel) tripAccent else colors.cardBackground,
-                            border = BorderStroke(1.dp, if (isSel) tripAccent else colors.cardBorder),
-                            modifier = Modifier.clickable { selectedClosetFilter = cl }
+                            color = chipBg,
+                            border = BorderStroke(0.8.dp, chipBorder),
+                            modifier = Modifier
+                                .height(34.dp)
+                                .clip(CircleShape)
+                                .clickable { selectedClosetFilter = cl }
                         ) {
-                            Text(
-                                text = cl,
-                                color = if (isSel) Color.White else colors.textPrimary,
-                                fontSize = 12.sp,
-                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                            )
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 14.dp)
+                            ) {
+                                Text(
+                                    text = cl,
+                                    color = if (isSel) Color.White else colors.textPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1
+                                )
+                            }
                         }
                     }
                 }
 
+                // Toolbar Azioni Rapide + Switcher Griglia/Elenco (allineata a Spostamento/Panni)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 4.dp),
+                        .padding(top = 6.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         if (allAvailableItems.isNotEmpty()) {
-                            TextButton(
-                                onClick = {
-                                    if (selectedQuantities.isNotEmpty()) {
-                                        selectedQuantities.clear()
-                                    } else {
-                                        allAvailableItems.forEach { item ->
-                                            selectedQuantities[item.id] = if (item.isCountable) item.quantity else 1
+                            val hasSelection = selectedQuantities.isNotEmpty()
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (hasSelection) tripAccent.copy(alpha = 0.15f) else colors.surfaceSecondary,
+                                border = BorderStroke(0.8.dp, if (hasSelection) tripAccent.copy(alpha = 0.4f) else colors.cardBorder),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        if (hasSelection) {
+                                            selectedQuantities.clear()
+                                        } else {
+                                            allAvailableItems.forEach { item ->
+                                                selectedQuantities[item.id] = if (item.isCountable) item.quantity else 1
+                                            }
                                         }
                                     }
-                                },
-                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
                             ) {
                                 Text(
-                                    text = if (selectedQuantities.isNotEmpty()) "Deseleziona tutti" else "Seleziona tutti",
+                                    text = if (hasSelection) "Deseleziona tutti" else "Seleziona tutti",
                                     fontSize = 12.sp,
-                                    color = tripAccent,
-                                    fontWeight = FontWeight.Bold
+                                    color = if (hasSelection) tripAccent else colors.textPrimary,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                 )
                             }
                         }
 
                         Text(
-                            text = "• $totalSelectedPieces selezionati",
-                            fontSize = 12.sp,
+                            text = "$totalSelectedPieces selezionati",
+                            fontSize = 12.5.sp,
                             color = colors.textSecondary,
                             fontWeight = FontWeight.Medium
                         )
@@ -420,7 +809,7 @@ fun TripScreen(
 
                     Surface(
                         shape = CircleShape,
-                        color = colors.cardBackground,
+                        color = colors.surfaceSecondary,
                         border = BorderStroke(1.dp, colors.cardBorder),
                         modifier = Modifier.height(34.dp)
                     ) {
@@ -433,120 +822,136 @@ fun TripScreen(
                                 modifier = Modifier
                                     .size(28.dp)
                                     .clip(CircleShape)
-                                    .background(if (viewMode == ViewMode.GRID) (if (colors.isDark) Color(0xFF383C44) else Color(0xFFE4E7EE)) else Color.Transparent)
+                                    .background(if (viewMode == ViewMode.GRID) tripAccent.copy(alpha = 0.22f) else Color.Transparent)
                                     .clickable { viewMode = ViewMode.GRID },
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.Default.GridView, contentDescription = "Griglia", tint = if (viewMode == ViewMode.GRID) colors.textPrimary else colors.textSecondary, modifier = Modifier.size(15.dp))
+                                Icon(
+                                    imageVector = Icons.Default.GridView,
+                                    contentDescription = "Griglia",
+                                    tint = if (viewMode == ViewMode.GRID) tripAccent else colors.textSecondary,
+                                    modifier = Modifier.size(15.dp)
+                                )
                             }
 
                             Box(
                                 modifier = Modifier
                                     .size(28.dp)
                                     .clip(CircleShape)
-                                    .background(if (viewMode == ViewMode.LIST) (if (colors.isDark) Color(0xFF383C44) else Color(0xFFE4E7EE)) else Color.Transparent)
+                                    .background(if (viewMode == ViewMode.LIST) tripAccent.copy(alpha = 0.22f) else Color.Transparent)
                                     .clickable { viewMode = ViewMode.LIST },
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.AutoMirrored.Filled.ViewList, contentDescription = "Elenco", tint = if (viewMode == ViewMode.LIST) colors.textPrimary else colors.textSecondary, modifier = Modifier.size(17.dp))
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ViewList,
+                                    contentDescription = "Elenco",
+                                    tint = if (viewMode == ViewMode.LIST) tripAccent else colors.textSecondary,
+                                    modifier = Modifier.size(17.dp)
+                                )
                             }
                         }
                     }
                 }
 
+                val emptyTripText = if (!isSearchActive && (selectedClosetFilter == null || selectedClosetFilter == "Tutti gli armadi")) {
+                    "Nessun capo presente"
+                } else null
+
+                val gridCols = adaptive.closetPhotosColumns
+
+                @Composable
+                fun TripSelectionBox(modifier: Modifier = Modifier) {
                 Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
+                    modifier = modifier
                 ) {
                     if (viewMode == ViewMode.GRID) {
                         LazyVerticalGrid(
-                            columns = GridCells.Fixed(2),
+                            columns = GridCells.Fixed(gridCols),
                             state = gridState,
                             modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(top = 8.dp, bottom = 90.dp),
+                            contentPadding = PaddingValues(top = 6.dp, bottom = 104.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             if (allAvailableItems.isEmpty()) {
-                                item(span = { GridItemSpan(2) }) {
-                                    EmptyClosetState(isFolder = false, isSearch = isSearchActive)
+                                item(span = { GridItemSpan(gridCols) }) {
+                                    EmptyClosetState(isFolder = false, isSearch = isSearchActive, customEmptyText = emptyTripText)
                                 }
                             } else {
                                 items(allAvailableItems, key = { it.id }) { item ->
-                                val selectedQty = selectedQuantities[item.id] ?: 0
+                                    val selectedQty = selectedQuantities[item.id] ?: 0
 
-                                SuitcaseClothingGridCard(
-                                    item = item,
-                                    selectedQty = selectedQty,
-                                    itemAccentColor = tripAccent,
-                                    onToggleSelection = {
-                                        if (selectedQty > 0) {
-                                            selectedQuantities.remove(item.id)
-                                        } else {
-                                            selectedQuantities[item.id] = 1
+                                    SuitcaseClothingGridCard(
+                                        item = item,
+                                        selectedQty = selectedQty,
+                                        itemAccentColor = tripAccent,
+                                        onToggleSelection = {
+                                            if (selectedQty > 0) {
+                                                selectedQuantities.remove(item.id)
+                                            } else {
+                                                selectedQuantities[item.id] = 1
+                                            }
+                                        },
+                                        onIncrement = {
+                                            val current = selectedQuantities[item.id] ?: 0
+                                            if (current < item.quantity) {
+                                                selectedQuantities[item.id] = current + 1
+                                            }
+                                        },
+                                        onDecrement = {
+                                            val current = selectedQuantities[item.id] ?: 0
+                                            if (current > 1) {
+                                                selectedQuantities[item.id] = current - 1
+                                            } else {
+                                                selectedQuantities.remove(item.id)
+                                            }
                                         }
-                                    },
-                                    onIncrement = {
-                                        val current = selectedQuantities[item.id] ?: 0
-                                        if (current < item.quantity) {
-                                            selectedQuantities[item.id] = current + 1
-                                        }
-                                    },
-                                    onDecrement = {
-                                        val current = selectedQuantities[item.id] ?: 0
-                                        if (current > 1) {
-                                            selectedQuantities[item.id] = current - 1
-                                        } else {
-                                            selectedQuantities.remove(item.id)
-                                        }
-                                    }
-                                )
-                            }
+                                    )
+                                }
                             }
                         }
                     } else {
                         LazyColumn(
                             state = listState,
                             modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(top = 8.dp, bottom = 90.dp),
+                            contentPadding = PaddingValues(top = 6.dp, bottom = 104.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             if (allAvailableItems.isEmpty()) {
                                 item {
-                                    EmptyClosetState(isFolder = false, isSearch = isSearchActive)
+                                    EmptyClosetState(isFolder = false, isSearch = isSearchActive, customEmptyText = emptyTripText)
                                 }
                             } else {
                                 items(allAvailableItems, key = { it.id }) { item ->
-                                val selectedQty = selectedQuantities[item.id] ?: 0
+                                    val selectedQty = selectedQuantities[item.id] ?: 0
 
-                                SuitcaseClothingListCard(
-                                    item = item,
-                                    selectedQty = selectedQty,
-                                    itemAccentColor = tripAccent,
-                                    onToggleSelection = {
-                                        if (selectedQty > 0) {
-                                            selectedQuantities.remove(item.id)
-                                        } else {
-                                            selectedQuantities[item.id] = 1
+                                    SuitcaseClothingListCard(
+                                        item = item,
+                                        selectedQty = selectedQty,
+                                        itemAccentColor = tripAccent,
+                                        onToggleSelection = {
+                                            if (selectedQty > 0) {
+                                                selectedQuantities.remove(item.id)
+                                            } else {
+                                                selectedQuantities[item.id] = 1
+                                            }
+                                        },
+                                        onIncrement = {
+                                            val current = selectedQuantities[item.id] ?: 0
+                                            if (current < item.quantity) {
+                                                selectedQuantities[item.id] = current + 1
+                                            }
+                                        },
+                                        onDecrement = {
+                                            val current = selectedQuantities[item.id] ?: 0
+                                            if (current > 1) {
+                                                selectedQuantities[item.id] = current - 1
+                                            } else {
+                                                selectedQuantities.remove(item.id)
+                                            }
                                         }
-                                    },
-                                    onIncrement = {
-                                        val current = selectedQuantities[item.id] ?: 0
-                                        if (current < item.quantity) {
-                                            selectedQuantities[item.id] = current + 1
-                                        }
-                                    },
-                                    onDecrement = {
-                                        val current = selectedQuantities[item.id] ?: 0
-                                        if (current > 1) {
-                                            selectedQuantities[item.id] = current - 1
-                                        } else {
-                                            selectedQuantities.remove(item.id)
-                                        }
-                                    }
-                                )
-                            }
+                                    )
+                                }
                             }
                         }
                     }
@@ -554,9 +959,8 @@ fun TripScreen(
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopCenter)
-                            .offset(y = (-8).dp)
                             .fillMaxWidth()
-                            .height(24.dp)
+                            .height(28.dp)
                             .graphicsLayer { alpha = topFadeAlpha }
                             .background(Brush.verticalGradient(listOf(topFadeColor, topFadeColor.copy(alpha = 0.6f), Color.Transparent)))
                             .zIndex(10f)
@@ -566,16 +970,104 @@ fun TripScreen(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
-                            .height(42.dp)
-                            .background(Brush.verticalGradient(listOf(Color.Transparent, bottomFadeColor.copy(alpha = 0.6f), bottomFadeColor)))
+                            .height(48.dp)
+                            .background(Brush.verticalGradient(listOf(Color.Transparent, bottomFadeColor.copy(alpha = 0.65f), bottomFadeColor)))
                             .zIndex(10f)
+                    )
+                }
+                }
+
+                if (adaptive.isWideLayout) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        TripSelectionBox(
+                            modifier = Modifier
+                                .weight(0.60f)
+                                .fillMaxHeight()
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(24.dp),
+                            color = colors.cardBackground,
+                            border = BorderStroke(0.5.dp, colors.cardBorder),
+                            tonalElevation = 3.dp,
+                            shadowElevation = 6.dp,
+                            modifier = Modifier
+                                .weight(0.40f)
+                                .fillMaxHeight()
+                                .padding(bottom = if (dockedController != null) 72.dp else 14.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Text(
+                                    text = "Prepara Valigia",
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = colors.textPrimary
+                                )
+                                Text(
+                                    text = "Seleziona i capi a sinistra da mettere in valigia.",
+                                    fontSize = 12.5.sp,
+                                    color = colors.textSecondary,
+                                    lineHeight = 17.sp
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = tripAccent.copy(alpha = 0.12f),
+                                    border = BorderStroke(0.8.dp, tripAccent.copy(alpha = 0.35f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = "Capi selezionati",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = colors.textPrimary
+                                        )
+                                        Text(
+                                            text = "${selectedQuantities.values.sum()}",
+                                            fontSize = 18.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = tripAccent
+                                        )
+                                    }
+                                }
+                                if (selectedQuantities.isNotEmpty()) {
+                                    OutlinedButton(
+                                        onClick = { selectedQuantities.clear() },
+                                        shape = CircleShape,
+                                        modifier = Modifier.fillMaxWidth().height(40.dp)
+                                    ) {
+                                        Text("Azzera selezione", fontSize = 13.sp, color = colors.textPrimary)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    TripSelectionBox(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
                     )
                 }
             }
         }
 
         AnimatedVisibility(
-            visible = !isSearchActive,
+            visible = !isSearchActive && dockedController == null,
             enter = fadeIn(tween(200)) + slideInVertically(initialOffsetY = { it / 2 }),
             exit = fadeOut(tween(150)) + slideOutVertically(targetOffsetY = { it / 2 }),
             modifier = Modifier
@@ -613,21 +1105,28 @@ fun TripScreen(
                             Text("Termina Viaggio", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                         }
                     } else {
-                        TextButton(
-                            onClick = {
-                                if (selectedQuantities.isNotEmpty()) {
-                                    showExitDialog = true
-                                } else {
-                                    onBack()
-                                }
-                            }
+                        AnimatedVisibility(
+                            visible = selectedQuantities.isNotEmpty(),
+                            enter = fadeIn(tween(180)) + expandHorizontally(tween(200)),
+                            exit = fadeOut(tween(140)) + shrinkHorizontally(tween(180))
                         ) {
-                            Text(
-                                text = "Annulla",
-                                color = Color(0xFFE55353),
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
+                            TextButton(
+                                onClick = {
+                                    if (onBack != null) {
+                                        showExitDialog = true
+                                    } else {
+                                        viewModel.savedTripSelections.clear()
+                                        selectedQuantities.clear()
+                                    }
+                                }
+                            ) {
+                                Text(
+                                    text = "Annulla",
+                                    color = Color(0xFFE55353),
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
                         }
 
                         // Tasto Cerca (a sinistra del pulsante opzioni)
@@ -636,7 +1135,7 @@ fun TripScreen(
                                 .size(38.dp)
                                 .clip(CircleShape)
                                 .background(if (isSearchActive) tripAccent else colors.surfaceSecondary)
-                                .clickable { isSearchActive = !isSearchActive },
+                                .clickable { setSearchActiveState(!isSearchActive) },
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -669,7 +1168,7 @@ fun TripScreen(
                             onClick = {
                                 viewModel.startTrip(selectedQuantities.toMap())
                                 selectedQuantities.clear()
-                                onBack()
+                                onBack?.invoke()
                             },
                             enabled = canStart,
                             colors = ButtonDefaults.buttonColors(
@@ -808,7 +1307,7 @@ fun TripScreen(
                         }
                         Button(
                             onClick = {
-                                isSearchActive = false
+                                setSearchActiveState(false)
                                 searchQuery = ""
                                 filterTags = emptySet()
                             },
@@ -829,33 +1328,7 @@ fun TripScreen(
             }
         }
 
-        // Tasto Indietro Fluttuante e Fisso sullo schermo
-        Surface(
-            shape = CircleShape,
-            color = colors.surfaceSecondary,
-            border = BorderStroke(0.5.dp, colors.cardBorder),
-            tonalElevation = 4.dp,
-            shadowElevation = 6.dp,
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(start = 20.dp, top = 18.dp)
-                .size(40.dp)
-                .zIndex(20f)
-        ) {
-            IconButton(
-                onClick = handleBack,
-                modifier = Modifier.fillMaxSize()
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Torna alle funzioni",
-                    tint = tripAccent,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-        }
     }
-
     if (showCancelTripConfirmDialog) {
         AlertDialog(
             onDismissRequest = { showCancelTripConfirmDialog = false },
@@ -893,7 +1366,7 @@ fun TripScreen(
                             viewModel.savedTripSelections.clear()
                             viewModel.savedTripSelections.putAll(selectedQuantities)
                             showExitDialog = false
-                            onBack()
+                            onBack?.invoke()
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = tripAccent),
                         shape = CircleShape,
@@ -905,7 +1378,7 @@ fun TripScreen(
                             viewModel.savedTripSelections.clear()
                             selectedQuantities.clear()
                             showExitDialog = false
-                            onBack()
+                            onBack?.invoke()
                         }) { Text("Scarta modifiche", color = Color(0xFFE55353), fontWeight = FontWeight.SemiBold, fontSize = 13.sp) }
 
                         TextButton(onClick = { showExitDialog = false }) { Text("Continua", color = colors.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp) }
@@ -924,12 +1397,12 @@ fun TripScreen(
             Surface(
                 shape = RoundedCornerShape(28.dp),
                 color = colors.dialogBackground,
-                border = BorderStroke(1.dp, colors.cardBorder),
+                border = BorderStroke(0.8.dp, colors.cardBorder),
                 tonalElevation = 8.dp,
                 shadowElevation = 24.dp,
                 modifier = Modifier
                     .fillMaxWidth(0.92f)
-                    .heightIn(max = 640.dp)
+                    .heightIn(max = 660.dp)
                     .padding(vertical = 16.dp)
             ) {
                 Column(
@@ -942,81 +1415,165 @@ fun TripScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text(
-                            text = "Personalizzazione Viaggio",
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = colors.textPrimary
-                        )
-                        IconButton(onClick = { showCustomizeSheet = false }) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(tripAccent.copy(alpha = 0.16f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Work,
+                                    contentDescription = null,
+                                    tint = tripAccent,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Text(
+                                text = "Impostazioni Viaggio",
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = colors.textPrimary
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(colors.surfaceSecondary)
+                                .clickable { showCustomizeSheet = false },
+                            contentAlignment = Alignment.Center
+                        ) {
                             Icon(
                                 imageVector = Icons.Default.Close,
                                 contentDescription = "Chiudi",
-                                tint = colors.textSecondary
+                                tint = colors.textSecondary,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(14.dp))
+                    Spacer(modifier = Modifier.height(16.dp))
 
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f, fill = false)
                             .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        // Switch Imposta Durata Viaggio (senza descrizione)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                        // Sezione Durata Viaggio (One UI Grouped Card)
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = colors.surfaceSecondary,
+                            border = BorderStroke(0.6.dp, colors.cardBorder),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(
-                                text = "Imposta Durata Viaggio",
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = colors.textPrimary,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Switch(
-                                checked = viewModel.tripDurationEnabled,
-                                onCheckedChange = { viewModel.tripDurationEnabled = it },
-                                colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = tripAccent)
-                            )
-                        }
-
-                        if (viewModel.tripDurationEnabled) {
-                            Surface(
-                                shape = RoundedCornerShape(18.dp),
-                                color = colors.surfaceSecondary,
-                                modifier = Modifier.fillMaxWidth()
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Button(
-                                            onClick = { viewModel.tripUseExactEndTime = false },
-                                            colors = ButtonDefaults.buttonColors(containerColor = if (!viewModel.tripUseExactEndTime) tripAccent else Color.Transparent),
-                                            shape = CircleShape,
-                                            modifier = Modifier.weight(1f)
-                                        ) { Text("Per Ore", fontSize = 11.sp, color = if (!viewModel.tripUseExactEndTime) Color.White else colors.textPrimary) }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Schedule,
+                                            contentDescription = null,
+                                            tint = tripAccent,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = "Imposta Durata Viaggio",
+                                            fontSize = 14.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = colors.textPrimary
+                                        )
+                                    }
+                                    Switch(
+                                        checked = viewModel.tripDurationEnabled,
+                                        onCheckedChange = { viewModel.tripDurationEnabled = it },
+                                        colors = SwitchDefaults.colors(
+                                            checkedThumbColor = Color.White,
+                                            checkedTrackColor = tripAccent
+                                        )
+                                    )
+                                }
 
-                                        Button(
-                                            onClick = { viewModel.tripUseExactEndTime = true },
-                                            colors = ButtonDefaults.buttonColors(containerColor = if (viewModel.tripUseExactEndTime) tripAccent else Color.Transparent),
-                                            shape = CircleShape,
-                                            modifier = Modifier.weight(1f)
-                                        ) { Text("Giorno e Ora", fontSize = 11.sp, color = if (viewModel.tripUseExactEndTime) Color.White else colors.textPrimary) }
+                                if (viewModel.tripDurationEnabled) {
+                                    // Segmented Switcher One UI
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = colors.dialogBackground,
+                                        border = BorderStroke(0.6.dp, colors.cardBorder),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(38.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .padding(3.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            val isHours = !viewModel.tripUseExactEndTime
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = if (isHours) tripAccent else Color.Transparent,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .fillMaxHeight()
+                                                    .clip(CircleShape)
+                                                    .clickable { viewModel.tripUseExactEndTime = false }
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Text(
+                                                        text = "Per Ore",
+                                                        fontSize = 12.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (isHours) Color.White else colors.textSecondary
+                                                    )
+                                                }
+                                            }
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = if (!isHours) tripAccent else Color.Transparent,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .fillMaxHeight()
+                                                    .clip(CircleShape)
+                                                    .clickable { viewModel.tripUseExactEndTime = true }
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Text(
+                                                        text = "Giorno e Ora",
+                                                        fontSize = 12.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (!isHours) Color.White else colors.textSecondary
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
 
                                     if (!viewModel.tripUseExactEndTime) {
-                                        // Selettore Durata (Ore) con wheel picker a scorrimento
                                         Surface(
                                             shape = RoundedCornerShape(14.dp),
                                             color = colors.dialogBackground,
                                             border = BorderStroke(0.5.dp, colors.cardBorder),
                                             modifier = Modifier
                                                 .fillMaxWidth()
+                                                .clip(RoundedCornerShape(14.dp))
                                                 .clickable { showTripDurationWheelPicker = true }
                                         ) {
                                             Row(
@@ -1033,18 +1590,21 @@ fun TripScreen(
                                                     Icon(Icons.Outlined.Schedule, contentDescription = null, tint = tripAccent, modifier = Modifier.size(18.dp))
                                                     Text("Durata (Ore)", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = colors.textPrimary)
                                                 }
-                                                Text("${viewModel.tripDurationHours} h", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = tripAccent)
+                                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                    Text("${viewModel.tripDurationHours} h", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = tripAccent)
+                                                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(18.dp))
+                                                }
                                             }
                                         }
                                     } else {
                                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            // Selettore Giorno di Ritorno
                                             Surface(
                                                 shape = RoundedCornerShape(14.dp),
                                                 color = colors.dialogBackground,
                                                 border = BorderStroke(0.5.dp, colors.cardBorder),
                                                 modifier = Modifier
                                                     .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(14.dp))
                                                     .clickable { showTripDatePicker = true }
                                             ) {
                                                 Row(
@@ -1061,17 +1621,20 @@ fun TripScreen(
                                                         Icon(Icons.Outlined.CalendarToday, contentDescription = null, tint = tripAccent, modifier = Modifier.size(18.dp))
                                                         Text("Giorno di Ritorno", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = colors.textPrimary)
                                                     }
-                                                    Text(viewModel.tripExactDate.format(DateTimeFormatter.ofPattern("dd/MM/yyyy")), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = tripAccent)
+                                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                        Text(viewModel.tripExactDate.format(DateTimeFormatter.ofPattern("dd/MM/yyyy")), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = tripAccent)
+                                                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(18.dp))
+                                                    }
                                                 }
                                             }
 
-                                            // Selettore Ora di Ritorno con wheel picker a scorrimento
                                             Surface(
                                                 shape = RoundedCornerShape(14.dp),
                                                 color = colors.dialogBackground,
                                                 border = BorderStroke(0.5.dp, colors.cardBorder),
                                                 modifier = Modifier
                                                     .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(14.dp))
                                                     .clickable { showTripTimeWheelPicker = true }
                                             ) {
                                                 Row(
@@ -1088,12 +1651,15 @@ fun TripScreen(
                                                         Icon(Icons.Outlined.Schedule, contentDescription = null, tint = tripAccent, modifier = Modifier.size(18.dp))
                                                         Text("Ora di Ritorno", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = colors.textPrimary)
                                                     }
-                                                    Text(
-                                                        text = String.format(Locale.ROOT, "%02d:%02d", viewModel.tripExactHour, viewModel.tripExactMinute),
-                                                        fontSize = 14.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = tripAccent
-                                                    )
+                                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                        Text(
+                                                            text = String.format(Locale.ROOT, "%02d:%02d", viewModel.tripExactHour, viewModel.tripExactMinute),
+                                                            fontSize = 14.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = tripAccent
+                                                        )
+                                                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(18.dp))
+                                                    }
                                                 }
                                             }
                                         }
@@ -1102,20 +1668,22 @@ fun TripScreen(
                             }
                         }
 
-                        Text("Azione al termine del viaggio:", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
+                        Text("Azione al termine del viaggio", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = colors.textSecondary)
+
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             TripEndAction.entries.forEach { action ->
                                 val isSel = viewModel.tripEndAction == action
                                 Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = if (isSel) tripAccent.copy(alpha = 0.12f) else colors.surfaceSecondary,
-                                    border = BorderStroke(1.dp, if (isSel) tripAccent else colors.cardBorder),
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = if (isSel) tripAccent.copy(alpha = 0.14f) else colors.surfaceSecondary,
+                                    border = BorderStroke(0.9.dp, if (isSel) tripAccent else colors.cardBorder),
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .clip(RoundedCornerShape(16.dp))
                                         .clickable { viewModel.tripEndAction = action }
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
@@ -1125,7 +1693,12 @@ fun TripScreen(
                                             tint = if (isSel) tripAccent else colors.textSecondary,
                                             modifier = Modifier.size(20.dp)
                                         )
-                                        Text(action.label, fontSize = 13.sp, fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium, color = colors.textPrimary)
+                                        Text(
+                                            text = action.label,
+                                            fontSize = 13.sp,
+                                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                            color = colors.textPrimary
+                                        )
                                     }
                                 }
                             }
@@ -1137,22 +1710,38 @@ fun TripScreen(
 
                             Box(modifier = Modifier.fillMaxWidth()) {
                                 Surface(
-                                    shape = RoundedCornerShape(14.dp),
+                                    shape = RoundedCornerShape(16.dp),
                                     color = colors.surfaceSecondary,
+                                    border = BorderStroke(0.6.dp, colors.cardBorder),
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .clip(RoundedCornerShape(16.dp))
                                         .clickable { showClosetMenu = true }
-                                        .padding(horizontal = 14.dp, vertical = 10.dp)
                                 ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Text("Armadio di destinazione: $currentTarget", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = tripAccent)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text("Destinazione: $currentTarget", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = tripAccent)
                                         Icon(Icons.Default.ArrowDropDown, contentDescription = null, tint = colors.textSecondary)
                                     }
                                 }
-                                DropdownMenu(expanded = showClosetMenu, onDismissRequest = { showClosetMenu = false }) {
+                                DropdownMenu(
+                                    expanded = showClosetMenu,
+                                    onDismissRequest = { showClosetMenu = false },
+                                    modifier = Modifier.background(colors.dialogBackground)
+                                ) {
                                     closets.forEach { cl ->
                                         DropdownMenuItem(
-                                            text = { Text(cl, color = colors.textPrimary) },
+                                            text = { Text(cl, color = if (cl == currentTarget) tripAccent else colors.textPrimary) },
+                                            trailingIcon = {
+                                                if (cl == currentTarget) {
+                                                    Icon(Icons.Default.Check, contentDescription = null, tint = tripAccent, modifier = Modifier.size(16.dp))
+                                                }
+                                            },
                                             onClick = {
                                                 viewModel.tripTargetCloset = cl
                                                 showClosetMenu = false
@@ -1165,24 +1754,26 @@ fun TripScreen(
 
                         if (viewModel.tripEndAction == TripEndAction.GO_TO_LAUNDRY) {
                             Surface(
-                                shape = RoundedCornerShape(16.dp),
+                                shape = RoundedCornerShape(18.dp),
                                 color = colors.surfaceSecondary,
+                                border = BorderStroke(0.6.dp, colors.cardBorder),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text("Opzioni Panni preconfigurate:", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = tripAccent)
+                                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text("Opzioni Panni preconfigurate", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = tripAccent)
                                     Surface(
-                                        shape = RoundedCornerShape(12.dp),
+                                        shape = RoundedCornerShape(14.dp),
                                         color = colors.dialogBackground,
                                         border = BorderStroke(0.5.dp, colors.cardBorder),
                                         modifier = Modifier
                                             .fillMaxWidth()
+                                            .clip(RoundedCornerShape(14.dp))
                                             .clickable { showTripLaundryDurationWheelPicker = true }
                                     ) {
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                                                .padding(horizontal = 14.dp, vertical = 11.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
@@ -1190,7 +1781,10 @@ fun TripScreen(
                                                 Icon(Icons.Outlined.Schedule, contentDescription = null, tint = tripAccent, modifier = Modifier.size(16.dp))
                                                 Text("Durata lavaggio", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = colors.textPrimary)
                                             }
-                                            Text("${viewModel.tripLaundryDurationHours} h", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = tripAccent)
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                Text("${viewModel.tripLaundryDurationHours} h", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = tripAccent)
+                                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(18.dp))
+                                            }
                                         }
                                     }
                                 }
@@ -1206,7 +1800,7 @@ fun TripScreen(
                         shape = CircleShape,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(46.dp)
+                            .height(48.dp)
                     ) { Text("Salva impostazioni", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp) }
                 }
             }

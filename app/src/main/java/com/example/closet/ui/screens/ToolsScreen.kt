@@ -2,13 +2,19 @@
 
 package com.example.closet.ui.screens
 
+import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -67,6 +73,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle as ComposeTextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -84,12 +91,20 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
+@Stable
+class ToolsDockedController {
+    var isEditMode by mutableStateOf(false)
+    var toggleEditModeTrigger by mutableIntStateOf(0)
+}
+
 @Composable
 fun ToolsScreen(
     viewModel: ClosetViewModel,
-    onBack: () -> Unit
+    onBack: (() -> Unit)? = null,
+    dockedController: ToolsDockedController? = null
 ) {
     val colors = LocalOneUIColors.current
+    val adaptive = LocalAdaptiveLayoutInfo.current
     val toolsAccent = if (viewModel.useDistinctFunctionColors) Color(0xFFEAB308) else colors.accent
 
     val (isTorchOn, toggleTorch) = rememberTorchState()
@@ -131,6 +146,18 @@ fun ToolsScreen(
 
     // Modalità modifica ordine strumenti
     var isEditMode by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isEditMode, dockedController) {
+        dockedController?.isEditMode = isEditMode
+    }
+
+    LaunchedEffect(dockedController?.toggleEditModeTrigger) {
+        val trigger = dockedController?.toggleEditModeTrigger ?: 0
+        if (dockedController != null && trigger > 0) {
+            isEditMode = !isEditMode
+            dockedController.toggleEditModeTrigger = 0
+        }
+    }
     val defaultToolsOrder = listOf(
         "tool_torch",
         "tool_compass",
@@ -157,8 +184,12 @@ fun ToolsScreen(
         }
     }
 
-    BackHandler(enabled = isEditMode) {
-        isEditMode = false
+    BackHandler(enabled = isEditMode || onBack != null) {
+        if (isEditMode) {
+            isEditMode = false
+        } else {
+            onBack?.invoke()
+        }
     }
 
     val density = LocalDensity.current
@@ -239,25 +270,32 @@ fun ToolsScreen(
             }
             .background(Color.Transparent)
     ) {
+        val gridCols = adaptive.closetPhotosColumns
         LazyVerticalGrid(
-            columns = GridCells.Fixed(2),
+            columns = GridCells.Fixed(gridCols),
             state = gridState,
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 120.dp),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = adaptive.headerTopPadding, bottom = 120.dp),
             modifier = Modifier.fillMaxSize(),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            item(span = { GridItemSpan(2) }) {
+            item(span = { GridItemSpan(gridCols) }) {
+                val headerStartPad by animateDpAsState(
+                    targetValue = if (onBack != null || isEditMode) 50.dp else 0.dp,
+                    animationSpec = tween(220),
+                    label = "toolsHeaderStartPad"
+                )
+                val headerEndPad = if (onBack == null) 100.dp else 95.dp
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(40.dp)
-                        .padding(start = 50.dp, end = 95.dp),
+                        .heightIn(min = 42.dp)
+                        .padding(start = headerStartPad, end = headerEndPad),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = if (isEditMode) "Modifica Ordine" else "Strumenti",
-                        fontSize = 24.sp,
+                        fontSize = adaptive.titleFontSize,
                         fontWeight = FontWeight.ExtraBold,
                         color = colors.textPrimary,
                         letterSpacing = 0.5.sp,
@@ -1010,78 +1048,86 @@ fun ToolsScreen(
         )
 
         // 1° Pulsante Fluttuante: Tasto Indietro (in alto a sinistra)
-        Surface(
-            shape = CircleShape,
-            color = colors.surfaceSecondary,
-            border = BorderStroke(0.5.dp, colors.cardBorder),
-            tonalElevation = 6.dp,
-            shadowElevation = 8.dp,
+        AnimatedVisibility(
+            visible = onBack != null || isEditMode,
+            enter = fadeIn(tween(200)) + scaleIn(initialScale = 0.85f),
+            exit = fadeOut(tween(160)) + scaleOut(targetScale = 0.85f),
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .padding(start = 20.dp, top = 18.dp)
-                .size(40.dp)
                 .zIndex(30f)
         ) {
-            IconButton(
-                onClick = {
-                    if (isEditMode) isEditMode = false else onBack()
-                },
-                modifier = Modifier.fillMaxSize()
+            Surface(
+                shape = CircleShape,
+                color = colors.surfaceSecondary,
+                border = BorderStroke(0.5.dp, colors.cardBorder),
+                tonalElevation = 6.dp,
+                shadowElevation = 8.dp,
+                modifier = Modifier.size(40.dp)
             ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Torna alle funzioni",
-                    tint = toolsAccent,
-                    modifier = Modifier.size(20.dp)
-                )
+                IconButton(
+                    onClick = {
+                        if (isEditMode) isEditMode = false else onBack?.invoke()
+                    },
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Torna alle funzioni",
+                        tint = toolsAccent,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
         }
 
-        // 2° Pulsante Fluttuante: Tasto Modifica / Fatto (in alto a destra)
-        Surface(
-            shape = CircleShape,
-            color = if (isEditMode) toolsAccent else colors.surfaceSecondary,
-            border = if (isEditMode) null else BorderStroke(0.5.dp, colors.cardBorder),
-            tonalElevation = 6.dp,
-            shadowElevation = 8.dp,
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(end = 20.dp, top = 18.dp)
-                .height(40.dp)
-                .zIndex(30f)
-                .clickable { isEditMode = !isEditMode }
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+        // 2° Pulsante Fluttuante: Tasto Modifica / Fatto (in alto a destra; in modalità docked "Modifica ordine" è nel menu della piccola isola)
+        if (dockedController == null || isEditMode) {
+            Surface(
+                shape = CircleShape,
+                color = if (isEditMode) toolsAccent else colors.surfaceSecondary,
+                border = if (isEditMode) null else BorderStroke(0.5.dp, colors.cardBorder),
+                tonalElevation = 6.dp,
+                shadowElevation = 8.dp,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(end = 20.dp, top = 18.dp)
+                    .height(40.dp)
+                    .zIndex(30f)
+                    .clickable { isEditMode = !isEditMode }
             ) {
-                if (isEditMode) {
-                    Icon(
-                        imageVector = Icons.Filled.Check,
-                        contentDescription = "Fatto",
-                        tint = Color(0xFF13171E),
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = "Fatto",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF13171E)
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Outlined.Edit,
-                        contentDescription = "Modifica ordine",
-                        tint = toolsAccent,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Text(
-                        text = "Modifica",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colors.textPrimary
-                    )
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (isEditMode) {
+                        Icon(
+                            imageVector = Icons.Filled.Check,
+                            contentDescription = "Fatto",
+                            tint = Color(0xFF13171E),
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Fatto",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF13171E)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Outlined.Edit,
+                            contentDescription = "Modifica ordine",
+                            tint = toolsAccent,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = "Modifica",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.textPrimary
+                        )
+                    }
                 }
             }
         }
@@ -1115,6 +1161,7 @@ fun ToolDisplayGridCard(
     displayContent: @Composable BoxScope.() -> Unit
 ) {
     val colors = LocalOneUIColors.current
+    val adaptive = LocalAdaptiveLayoutInfo.current
 
     Surface(
         shape = RoundedCornerShape(24.dp),
@@ -1208,6 +1255,7 @@ fun SamsungTimerDurationPickerDialog(
     onConfirm: (Int) -> Unit
 ) {
     val colors = LocalOneUIColors.current
+    val adaptive = LocalAdaptiveLayoutInfo.current
     val timerColor = Color(0xFFF97316)
 
     val initHours = (initialSeconds / 3600).coerceIn(0, 23)
@@ -1494,20 +1542,30 @@ fun SamsungDurationWheelColumn(
     onValueChange: (Int) -> Unit
 ) {
     val colors = LocalOneUIColors.current
+    val adaptive = LocalAdaptiveLayoutInfo.current
     val density = LocalDensity.current
+    val view = LocalView.current
+    val wheelHapticsEnabled = LocalWheelHapticsEnabled.current
+    val wheelHapticIntensity = LocalWheelHapticIntensity.current
     val itemHeightPx = with(density) { itemHeight.toPx() }
     val coroutineScope = rememberCoroutineScope()
 
     val animatable = remember { Animatable(initialValue.toFloat()) }
-
-    LaunchedEffect(animatable.value) {
-        val centerIndex = animatable.value.roundToInt()
-        val normalized = ((centerIndex % maxValue) + maxValue) % maxValue
-        onValueChange(normalized)
-    }
+    var lastHapticIndex by remember { mutableIntStateOf(initialValue) }
 
     val currentValue = animatable.value
     val centerIndex = currentValue.roundToInt()
+
+    LaunchedEffect(centerIndex) {
+        if (centerIndex != lastHapticIndex) {
+            lastHapticIndex = centerIndex
+            if (wheelHapticsEnabled) {
+                performCustomTickHaptic(view.context, view, wheelHapticIntensity)
+            }
+        }
+        val normalized = ((centerIndex % maxValue) + maxValue) % maxValue
+        onValueChange(normalized)
+    }
 
     Box(
         modifier = Modifier

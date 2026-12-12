@@ -1,10 +1,14 @@
 package com.example.closet.ui.viewmodel
 
+import android.Manifest
 import android.app.Application
 import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.provider.CalendarContract
+import androidx.core.content.ContextCompat
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -17,6 +21,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.closet.ui.screens.AppTheme
 import com.example.closet.ui.screens.CalendarEvent
+import com.example.closet.ui.screens.DeviceCalendarEvent
+import com.example.closet.ui.screens.DeviceCalendarInfo
 import com.example.closet.ui.screens.SchoolLesson
 import java.time.DayOfWeek
 import com.example.closet.ui.screens.ClothingItem
@@ -35,6 +41,8 @@ import com.example.closet.ui.screens.normalizeIslandTabs
 import com.example.closet.ui.reminder.ReminderItem
 import com.example.closet.ui.reminder.ReminderScheduler
 import com.example.closet.ui.reminder.ReminderStorage
+import com.example.closet.ui.backup.BackupSummary
+import com.example.closet.ui.backup.ClosetBackupManager
 import com.example.closet.ui.updater.AppUpdateManager
 import com.example.closet.ui.updater.GitHubReleaseInfo
 import kotlinx.coroutines.Dispatchers
@@ -45,9 +53,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.YearMonth
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 
 enum class ClothingSortOrder(val label: String) {
@@ -140,6 +151,12 @@ class ClosetViewModel(application: Application) : AndroidViewModel(application) 
     var useDistinctFunctionColors by mutableStateOf(true)
         private set
 
+    var wheelHapticsEnabled by mutableStateOf(true)
+        private set
+
+    var wheelHapticIntensity by mutableStateOf(0.5f)
+        private set
+
     var autoCheckUpdatesOnStartup by mutableStateOf(true)
         private set
 
@@ -157,10 +174,16 @@ class ClosetViewModel(application: Application) : AndroidViewModel(application) 
     var homeMaxRowsPerPage by mutableIntStateOf(6)
         private set
 
+    var landscapeViewEnabled by mutableStateOf(true)
+        private set
+
+    var tabletViewEnabled by mutableStateOf(true)
+        private set
+
     var homePageIndicatorVisibility by mutableStateOf(PageIndicatorVisibility.ON_SCROLL)
         private set
 
-    var homePageIndicatorPosition by mutableStateOf(PageIndicatorPosition.BOTTOM)
+    var homePageIndicatorPosition by mutableStateOf(PageIndicatorPosition.RIGHT)
         private set
 
     var homeWidgets = mutableStateListOf<PlacedWidget>()
@@ -351,6 +374,25 @@ class ClosetViewModel(application: Application) : AndroidViewModel(application) 
     var schoolScheduleEndDate by mutableStateOf<LocalDate?>(null)
     var showSchoolLessonsOnCalendar by mutableStateOf(true)
 
+    // OPZIONI CALENDARIO & CALENDARIO NATIVO (SOLA LETTURA)
+    var calendarStartOnSunday by mutableStateOf(false)
+        private set
+    var calendarShowItalianHolidays by mutableStateOf(true)
+        private set
+    var calendarShowReminders by mutableStateOf(true)
+        private set
+    var calendarHighlightWeekends by mutableStateOf(true)
+        private set
+    var calendarSyncNativeEnabled by mutableStateOf(false)
+        private set
+    var calendarSelectedNativeIds by mutableStateOf<Set<Long>>(emptySet())
+        private set
+    val deviceCalendars = mutableStateListOf<DeviceCalendarInfo>()
+    var deviceCalendarEventsMap by mutableStateOf<Map<LocalDate, List<DeviceCalendarEvent>>>(emptyMap())
+        private set
+    private var loadedNativeStartMonth: YearMonth? = null
+    private var loadedNativeEndMonth: YearMonth? = null
+
     // PROMEMORIA (REMINDERS)
     val reminders = mutableStateListOf<ReminderItem>()
     var notificationsSoundEnabled by mutableStateOf(true)
@@ -362,11 +404,13 @@ class ClosetViewModel(application: Application) : AndroidViewModel(application) 
     var closetSwipeDirection by mutableStateOf(ClosetSwipeDirection.VERTICAL)
         private set
     var pendingNavigationFunction by mutableStateOf<String?>(null)
+    var pendingOpenNewCalendarEvent by mutableStateOf(false)
 
     init {
         loadTheme()
         loadAccentColor()
         loadFunctionColorsSetting()
+        loadWheelHapticsSetting()
         loadAutoCheckUpdatesSetting()
         loadClosetSwipeSettings()
         loadHomeConfig()
@@ -384,6 +428,7 @@ class ClosetViewModel(application: Application) : AndroidViewModel(application) 
         loadActiveTrip()
         loadCalendarEvents()
         loadSchoolLessons()
+        loadCalendarPreferences()
         loadTrashEvents()
         loadReminders()
         loadNotificationSettings()
@@ -898,6 +943,22 @@ class ClosetViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun loadFunctionColorsSetting() {
         useDistinctFunctionColors = prefs.getBoolean("use_distinct_function_colors", true)
+    }
+
+    fun updateWheelHapticsEnabled(enabled: Boolean) {
+        wheelHapticsEnabled = enabled
+        prefs.edit().putBoolean("pref_wheel_haptics_enabled", enabled).apply()
+    }
+
+    fun updateWheelHapticIntensity(intensity: Float) {
+        val clamped = intensity.coerceIn(0.1f, 1.0f)
+        wheelHapticIntensity = clamped
+        prefs.edit().putFloat("pref_wheel_haptic_intensity", clamped).apply()
+    }
+
+    private fun loadWheelHapticsSetting() {
+        wheelHapticsEnabled = prefs.getBoolean("pref_wheel_haptics_enabled", true)
+        wheelHapticIntensity = prefs.getFloat("pref_wheel_haptic_intensity", 0.5f).coerceIn(0.1f, 1.0f)
     }
 
     fun updateAutoCheckUpdatesOnStartup(enabled: Boolean) {
@@ -1566,6 +1627,301 @@ class ClosetViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun hasReadCalendarPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            getApplication(),
+            Manifest.permission.READ_CALENDAR
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    fun setCalendarStartOnSundayPref(startOnSunday: Boolean) {
+        calendarStartOnSunday = startOnSunday
+        viewModelScope.launch(Dispatchers.IO) {
+            prefs.edit().putBoolean("calendar_start_on_sunday", startOnSunday).apply()
+        }
+    }
+
+    fun setCalendarShowItalianHolidaysPref(show: Boolean) {
+        calendarShowItalianHolidays = show
+        viewModelScope.launch(Dispatchers.IO) {
+            prefs.edit().putBoolean("calendar_show_italian_holidays", show).apply()
+        }
+    }
+
+    fun setCalendarShowRemindersPref(show: Boolean) {
+        calendarShowReminders = show
+        viewModelScope.launch(Dispatchers.IO) {
+            prefs.edit().putBoolean("calendar_show_reminders", show).apply()
+        }
+    }
+
+    fun setCalendarHighlightWeekendsPref(highlight: Boolean) {
+        calendarHighlightWeekends = highlight
+        viewModelScope.launch(Dispatchers.IO) {
+            prefs.edit().putBoolean("calendar_highlight_weekends", highlight).apply()
+        }
+    }
+
+    fun setCalendarSyncNativeEnabledPref(enabled: Boolean) {
+        calendarSyncNativeEnabled = enabled
+        viewModelScope.launch(Dispatchers.IO) {
+            prefs.edit().putBoolean("calendar_sync_native_enabled", enabled).apply()
+        }
+        if (enabled && hasReadCalendarPermission()) {
+            loadDeviceCalendarsAndEvents(forceReloadWindow = true)
+        } else {
+            deviceCalendarEventsMap = emptyMap()
+            if (!enabled) {
+                loadedNativeStartMonth = null
+                loadedNativeEndMonth = null
+            }
+        }
+    }
+
+    fun toggleDeviceCalendarSelection(calendarId: Long) {
+        val updated = if (calendarSelectedNativeIds.contains(calendarId)) {
+            calendarSelectedNativeIds - calendarId
+        } else {
+            calendarSelectedNativeIds + calendarId
+        }
+        calendarSelectedNativeIds = updated
+        val serialized = updated.joinToString(",")
+        viewModelScope.launch(Dispatchers.IO) {
+            prefs.edit()
+                .putString("calendar_selected_native_ids", serialized)
+                .putBoolean("calendar_native_ids_initialized", true)
+                .apply()
+        }
+        if (calendarSyncNativeEnabled && hasReadCalendarPermission()) {
+            loadDeviceCalendarsAndEvents(forceReloadWindow = true)
+        }
+    }
+
+    fun ensureNativeCalendarWindow(centerMonth: YearMonth) {
+        if (!calendarSyncNativeEnabled || !hasReadCalendarPermission()) return
+        val s = loadedNativeStartMonth
+        val e = loadedNativeEndMonth
+        if (s == null || e == null || centerMonth.isBefore(s.plusMonths(2)) || centerMonth.isAfter(e.minusMonths(2))) {
+            loadDeviceCalendarsAndEvents(centerMonth = centerMonth, forceReloadWindow = true)
+        }
+    }
+
+    fun loadCalendarPreferences() {
+        calendarStartOnSunday = prefs.getBoolean("calendar_start_on_sunday", false)
+        calendarShowItalianHolidays = prefs.getBoolean("calendar_show_italian_holidays", true)
+        calendarShowReminders = prefs.getBoolean("calendar_show_reminders", true)
+        calendarHighlightWeekends = prefs.getBoolean("calendar_highlight_weekends", true)
+        calendarSyncNativeEnabled = prefs.getBoolean("calendar_sync_native_enabled", false)
+        val rawIds = prefs.getString("calendar_selected_native_ids", "") ?: ""
+        calendarSelectedNativeIds = rawIds.split(",")
+            .mapNotNull { it.trim().toLongOrNull() }
+            .toSet()
+
+        if (calendarSyncNativeEnabled && hasReadCalendarPermission()) {
+            loadDeviceCalendarsAndEvents(forceReloadWindow = true)
+        } else {
+            deviceCalendars.clear()
+            deviceCalendarEventsMap = emptyMap()
+        }
+    }
+
+    fun loadDeviceCalendarsAndEvents(
+        centerMonth: YearMonth = YearMonth.now(),
+        forceReloadWindow: Boolean = false
+    ) {
+        if (!calendarSyncNativeEnabled || !hasReadCalendarPermission()) {
+            deviceCalendarEventsMap = emptyMap()
+            return
+        }
+
+        val startMonth = centerMonth.minusMonths(12)
+        val endMonth = centerMonth.plusMonths(12)
+        if (!forceReloadWindow && loadedNativeStartMonth != null && loadedNativeEndMonth != null &&
+            !centerMonth.isBefore(loadedNativeStartMonth!!) && !centerMonth.isAfter(loadedNativeEndMonth!!)
+        ) {
+            return
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            val resolver = getApplication<Application>().contentResolver
+            val calendars = mutableListOf<DeviceCalendarInfo>()
+            try {
+                val calProj = arrayOf(
+                    CalendarContract.Calendars._ID,
+                    CalendarContract.Calendars.CALENDAR_DISPLAY_NAME,
+                    CalendarContract.Calendars.ACCOUNT_NAME,
+                    CalendarContract.Calendars.CALENDAR_COLOR,
+                    CalendarContract.Calendars.VISIBLE
+                )
+                resolver.query(
+                    CalendarContract.Calendars.CONTENT_URI,
+                    calProj,
+                    null,
+                    null,
+                    "${CalendarContract.Calendars.CALENDAR_DISPLAY_NAME} ASC"
+                )?.use { cursor ->
+                    val idIdx = cursor.getColumnIndex(CalendarContract.Calendars._ID)
+                    val nameIdx = cursor.getColumnIndex(CalendarContract.Calendars.CALENDAR_DISPLAY_NAME)
+                    val accountIdx = cursor.getColumnIndex(CalendarContract.Calendars.ACCOUNT_NAME)
+                    val colorIdx = cursor.getColumnIndex(CalendarContract.Calendars.CALENDAR_COLOR)
+                    val visibleIdx = cursor.getColumnIndex(CalendarContract.Calendars.VISIBLE)
+                    while (cursor.moveToNext()) {
+                        val isVisible = if (visibleIdx >= 0) cursor.getInt(visibleIdx) == 1 else true
+                        if (!isVisible) continue
+                        val id = if (idIdx >= 0) cursor.getLong(idIdx) else continue
+                        val name = (if (nameIdx >= 0) cursor.getString(nameIdx) else null)
+                            ?.takeIf { it.isNotBlank() } ?: "Calendario"
+                        val account = (if (accountIdx >= 0) cursor.getString(accountIdx) else null) ?: ""
+                        val rawColor = if (colorIdx >= 0) cursor.getInt(colorIdx) else 0xFF388AF6.toInt()
+                        val composeColor = if (rawColor != 0) Color(rawColor or 0xFF000000.toInt()) else Color(0xFF388AF6)
+                        calendars.add(
+                            DeviceCalendarInfo(
+                                id = id,
+                                displayName = name,
+                                accountName = account,
+                                color = composeColor
+                            )
+                        )
+                    }
+                }
+            } catch (_: SecurityException) {
+                return@launch
+            } catch (_: Exception) {
+                return@launch
+            }
+
+            val wasInitialized = prefs.getBoolean("calendar_native_ids_initialized", false)
+            val activeIds = if (!wasInitialized && calendars.isNotEmpty()) {
+                val allIds = calendars.map { it.id }.toSet()
+                prefs.edit()
+                    .putString("calendar_selected_native_ids", allIds.joinToString(","))
+                    .putBoolean("calendar_native_ids_initialized", true)
+                    .apply()
+                allIds
+            } else {
+                calendarSelectedNativeIds
+            }
+
+            val calendarById = calendars.associateBy { it.id }
+            val resultMap = mutableMapOf<LocalDate, MutableList<DeviceCalendarEvent>>()
+            val timeFmt = DateTimeFormatter.ofPattern("HH:mm")
+            val zone = ZoneId.systemDefault()
+            val windowStartMillis = startMonth.atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
+            val windowEndMillis = endMonth.atEndOfMonth().plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+
+            if (activeIds.isNotEmpty()) {
+                try {
+                    val instProj = arrayOf(
+                        CalendarContract.Instances.EVENT_ID,
+                        CalendarContract.Instances.CALENDAR_ID,
+                        CalendarContract.Instances.TITLE,
+                        CalendarContract.Instances.DESCRIPTION,
+                        CalendarContract.Instances.EVENT_LOCATION,
+                        CalendarContract.Instances.BEGIN,
+                        CalendarContract.Instances.END,
+                        CalendarContract.Instances.ALL_DAY,
+                        CalendarContract.Instances.DISPLAY_COLOR
+                    )
+                    CalendarContract.Instances.query(
+                        resolver,
+                        instProj,
+                        windowStartMillis,
+                        windowEndMillis
+                    )?.use { cursor ->
+                        val eventIdIdx = cursor.getColumnIndex(CalendarContract.Instances.EVENT_ID)
+                        val calIdIdx = cursor.getColumnIndex(CalendarContract.Instances.CALENDAR_ID)
+                        val titleIdx = cursor.getColumnIndex(CalendarContract.Instances.TITLE)
+                        val descIdx = cursor.getColumnIndex(CalendarContract.Instances.DESCRIPTION)
+                        val locIdx = cursor.getColumnIndex(CalendarContract.Instances.EVENT_LOCATION)
+                        val beginIdx = cursor.getColumnIndex(CalendarContract.Instances.BEGIN)
+                        val endIdx = cursor.getColumnIndex(CalendarContract.Instances.END)
+                        val allDayIdx = cursor.getColumnIndex(CalendarContract.Instances.ALL_DAY)
+                        val colorIdx = cursor.getColumnIndex(CalendarContract.Instances.DISPLAY_COLOR)
+
+                        while (cursor.moveToNext()) {
+                            val calId = if (calIdIdx >= 0) cursor.getLong(calIdIdx) else continue
+                            if (!activeIds.contains(calId)) continue
+                            val calInfo = calendarById[calId] ?: continue
+
+                            val eventId = if (eventIdIdx >= 0) cursor.getLong(eventIdIdx) else 0L
+                            val title = (if (titleIdx >= 0) cursor.getString(titleIdx) else null)
+                                ?.takeIf { it.isNotBlank() } ?: "(Senza titolo)"
+                            val desc = (if (descIdx >= 0) cursor.getString(descIdx) else null) ?: ""
+                            val loc = (if (locIdx >= 0) cursor.getString(locIdx) else null) ?: ""
+                            val beginMs = if (beginIdx >= 0) cursor.getLong(beginIdx) else continue
+                            val endMsRaw = if (endIdx >= 0) cursor.getLong(endIdx) else beginMs
+                            val isAllDay = if (allDayIdx >= 0) cursor.getInt(allDayIdx) == 1 else false
+                            val rawDisplayColor = if (colorIdx >= 0) cursor.getInt(colorIdx) else 0
+                            val eventColor = if (rawDisplayColor != 0) {
+                                Color(rawDisplayColor or 0xFF000000.toInt())
+                            } else {
+                                calInfo.color
+                            }
+
+                            val startDate: LocalDate
+                            val endDate: LocalDate
+                            val startTimeStr: String
+                            val endTimeStr: String
+                            if (isAllDay) {
+                                startDate = Instant.ofEpochMilli(beginMs).atZone(ZoneOffset.UTC).toLocalDate()
+                                endDate = Instant.ofEpochMilli((endMsRaw - 1L).coerceAtLeast(beginMs))
+                                    .atZone(ZoneOffset.UTC)
+                                    .toLocalDate()
+                                startTimeStr = ""
+                                endTimeStr = ""
+                            } else {
+                                val startDt = Instant.ofEpochMilli(beginMs).atZone(zone).toLocalDateTime()
+                                val endDt = Instant.ofEpochMilli((endMsRaw - 1L).coerceAtLeast(beginMs)).atZone(zone).toLocalDateTime()
+                                startDate = startDt.toLocalDate()
+                                endDate = endDt.toLocalDate()
+                                startTimeStr = startDt.toLocalTime().format(timeFmt)
+                                endTimeStr = Instant.ofEpochMilli(endMsRaw).atZone(zone).toLocalTime().format(timeFmt)
+                            }
+
+                            val nativeEv = DeviceCalendarEvent(
+                                id = eventId,
+                                calendarId = calId,
+                                calendarName = calInfo.displayName,
+                                title = title,
+                                description = desc,
+                                location = loc,
+                                startDate = startDate,
+                                endDate = endDate,
+                                startTime = startTimeStr,
+                                endTime = endTimeStr,
+                                isAllDay = isAllDay,
+                                color = eventColor
+                            )
+
+                            var d = startDate
+                            val maxSpanEnd = startDate.plusDays(60)
+                            val clampedEnd = if (endDate.isAfter(maxSpanEnd)) maxSpanEnd else endDate
+                            while (!d.isAfter(clampedEnd)) {
+                                resultMap.getOrPut(d) { mutableListOf() }.add(nativeEv)
+                                d = d.plusDays(1)
+                            }
+                        }
+                    }
+                } catch (_: SecurityException) {
+                } catch (_: Exception) {
+                }
+            }
+
+            withContext(Dispatchers.Main) {
+                deviceCalendars.clear()
+                deviceCalendars.addAll(calendars)
+                if (!wasInitialized && calendars.isNotEmpty()) {
+                    calendarSelectedNativeIds = activeIds
+                }
+                deviceCalendarEventsMap = resultMap.mapValues { (_, list) ->
+                    list.sortedWith(compareBy<DeviceCalendarEvent> { !it.isAllDay }.thenBy { it.startTime })
+                }
+                loadedNativeStartMonth = startMonth
+                loadedNativeEndMonth = endMonth
+            }
+        }
+    }
+
     private fun saveTrashEvents() {
         val snapshot = trashEvents.toList()
         viewModelScope.launch(Dispatchers.IO) {
@@ -1661,12 +2017,16 @@ class ClosetViewModel(application: Application) : AndroidViewModel(application) 
         currentTheme = AppTheme.DARK
         customAccentColor = null
         useDistinctFunctionColors = true
+        wheelHapticsEnabled = true
+        wheelHapticIntensity = 0.5f
         autoCheckUpdatesOnStartup = true
         isClosetSwipeChangeEnabled = true
         closetSwipeDirection = ClosetSwipeDirection.VERTICAL
         prefs.edit()
             .putBoolean("closet_swipe_change_enabled", true)
             .putString("closet_swipe_direction", ClosetSwipeDirection.VERTICAL.name)
+            .remove("pref_wheel_haptics_enabled")
+            .remove("pref_wheel_haptic_intensity")
             .apply()
         functionOrder.clear()
         functionOrder.addAll(
@@ -1729,13 +2089,27 @@ class ClosetViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun updateHomeMaxRowsPerPage(rows: Int) {
-        val clamped = rows.coerceIn(6, 7)
+        val clamped = rows.coerceIn(4, 8)
         if (homeMaxRowsPerPage != clamped) {
             homeMaxRowsPerPage = clamped
             prefs.edit().putInt("pref_home_max_rows_per_page", clamped).apply()
             if (homeLayoutMode == HomeLayoutMode.PAGED) {
                 reorganizeWidgetsForMode(homeLayoutMode, clamped)
             }
+        }
+    }
+
+    fun updateLandscapeViewEnabled(enabled: Boolean) {
+        if (landscapeViewEnabled != enabled) {
+            landscapeViewEnabled = enabled
+            prefs.edit().putBoolean("pref_landscape_view_enabled", enabled).apply()
+        }
+    }
+
+    fun updateTabletViewEnabled(enabled: Boolean) {
+        if (tabletViewEnabled != enabled) {
+            tabletViewEnabled = enabled
+            prefs.edit().putBoolean("pref_tablet_view_enabled", enabled).apply()
         }
     }
 
@@ -1759,7 +2133,9 @@ class ClosetViewModel(application: Application) : AndroidViewModel(application) 
             HomeLayoutMode.valueOf(modeStr ?: HomeLayoutMode.PAGED.name)
         }.getOrDefault(HomeLayoutMode.PAGED)
 
-        homeMaxRowsPerPage = prefs.getInt("pref_home_max_rows_per_page", 6).coerceIn(6, 7)
+        homeMaxRowsPerPage = prefs.getInt("pref_home_max_rows_per_page", 6).coerceIn(4, 8)
+        landscapeViewEnabled = prefs.getBoolean("pref_landscape_view_enabled", true)
+        tabletViewEnabled = prefs.getBoolean("pref_tablet_view_enabled", true)
 
         val visStr = prefs.getString("pref_home_page_indicator_visibility", PageIndicatorVisibility.ON_SCROLL.name)
         homePageIndicatorVisibility = runCatching {
@@ -1770,10 +2146,74 @@ class ClosetViewModel(application: Application) : AndroidViewModel(application) 
         homePageIndicatorPosition = if (posStr != null) {
             runCatching {
                 PageIndicatorPosition.valueOf(posStr)
-            }.getOrDefault(PageIndicatorPosition.BOTTOM)
+            }.getOrDefault(PageIndicatorPosition.RIGHT)
         } else {
-            PageIndicatorPosition.BOTTOM
+            PageIndicatorPosition.RIGHT
         }
+    }
+
+    fun getOccupiedHomePageCount(): Int {
+        val maxRows = homeMaxRowsPerPage.coerceIn(6, 7)
+        if (homeWidgets.isEmpty()) return 1
+        val highestRow = homeWidgets.maxOf { it.gridRow.coerceAtLeast(0) + it.type.rowSpan }
+        return if (highestRow <= 0) 1 else ((highestRow - 1) / maxRows + 1).coerceAtLeast(1)
+    }
+
+    fun moveHomePage(fromPage: Int, toPage: Int) {
+        val totalPages = getOccupiedHomePageCount()
+        if (fromPage !in 0 until totalPages || toPage !in 0 until totalPages || fromPage == toPage) return
+        val order = (0 until totalPages).toMutableList()
+        val moved = order.removeAt(fromPage)
+        order.add(toPage, moved)
+        reorderHomePages(order)
+    }
+
+    fun reorderHomePages(newOrderOldIndices: List<Int>) {
+        val maxRows = homeMaxRowsPerPage.coerceIn(6, 7)
+        val totalPages = getOccupiedHomePageCount()
+        if (newOrderOldIndices.size != totalPages) return
+        if (newOrderOldIndices.toSet().size != totalPages) return
+        if (newOrderOldIndices.any { it !in 0 until totalPages }) return
+        if (newOrderOldIndices.indices.all { newOrderOldIndices[it] == it }) return
+
+        val oldToNew = IntArray(totalPages)
+        newOrderOldIndices.forEachIndexed { newIdx, oldIdx ->
+            oldToNew[oldIdx] = newIdx
+        }
+
+        val updated = homeWidgets.map { widget ->
+            val r = widget.gridRow.coerceAtLeast(0)
+            val oldPage = r / maxRows
+            val localRow = r % maxRows
+            val newPage = if (oldPage in oldToNew.indices) oldToNew[oldPage] else oldPage
+            widget.copy(gridRow = newPage * maxRows + localRow)
+        }.sortedWith(compareBy<PlacedWidget> { it.gridRow }.thenBy { it.gridCol })
+
+        homeWidgets.clear()
+        homeWidgets.addAll(updated)
+        saveWidgets()
+    }
+
+    fun deleteHomePage(pageIndex: Int) {
+        val maxRows = homeMaxRowsPerPage.coerceIn(6, 7)
+        val totalPages = getOccupiedHomePageCount()
+        if (totalPages <= 1 || pageIndex !in 0 until totalPages) return
+
+        val startRow = pageIndex * maxRows
+        val endRow = startRow + maxRows
+
+        val updated = homeWidgets.mapNotNull { widget ->
+            val r = widget.gridRow.coerceAtLeast(0)
+            when {
+                r in startRow until endRow -> null
+                r >= endRow -> widget.copy(gridRow = r - maxRows)
+                else -> widget
+            }
+        }.sortedWith(compareBy<PlacedWidget> { it.gridRow }.thenBy { it.gridCol })
+
+        homeWidgets.clear()
+        homeWidgets.addAll(updated)
+        saveWidgets()
     }
 
     private fun reorganizeWidgetsForMode(mode: HomeLayoutMode, maxRows: Int) {
@@ -2589,5 +3029,87 @@ class ClosetViewModel(application: Application) : AndroidViewModel(application) 
     fun updateClosetSwipeDirection(direction: ClosetSwipeDirection) {
         closetSwipeDirection = direction
         prefs.edit().putString("closet_swipe_direction", direction.name).apply()
+    }
+
+    // =========================================================================
+    // SISTEMA BACKUP COMPLETO (ESPORTA / ISPEZIONA / IMPORTA ZIP)
+    // =========================================================================
+
+    suspend fun exportBackup(destUri: Uri, appVersionName: String): Result<BackupSummary> {
+        val context = getApplication<Application>().applicationContext
+        saveReminders()
+        return withContext(Dispatchers.IO) {
+            ClosetBackupManager.exportBackupZip(context, destUri, appVersionName)
+        }
+    }
+
+    suspend fun inspectBackup(sourceUri: Uri): Result<BackupSummary> {
+        val context = getApplication<Application>().applicationContext
+        return withContext(Dispatchers.IO) {
+            ClosetBackupManager.inspectBackupZip(context, sourceUri)
+        }
+    }
+
+    suspend fun restoreBackup(sourceUri: Uri): Result<BackupSummary> {
+        val context = getApplication<Application>().applicationContext
+        reminders.toList().forEach { ReminderScheduler.cancelReminder(context, it) }
+
+        val result = withContext(Dispatchers.IO) {
+            ClosetBackupManager.restoreBackupZip(context, sourceUri)
+        }
+
+        if (result.isSuccess) {
+            withContext(Dispatchers.Main) {
+                reloadAllDataAfterBackupRestore()
+                reminders.filter { it.isEnabled }.forEach {
+                    ReminderScheduler.scheduleReminder(context, it)
+                }
+            }
+        } else {
+            withContext(Dispatchers.Main) {
+                reminders.filter { it.isEnabled }.forEach {
+                    ReminderScheduler.scheduleReminder(context, it)
+                }
+            }
+        }
+        return result
+    }
+
+    private fun reloadAllDataAfterBackupRestore() {
+        savedMoveSelections.clear()
+        savedLaundrySelections.clear()
+        savedTripSelections.clear()
+        activeTrip = null
+
+        loadTheme()
+        loadAccentColor()
+        loadFunctionColorsSetting()
+        loadWheelHapticsSetting()
+        loadAutoCheckUpdatesSetting()
+        loadClosetSwipeSettings()
+        loadHomeConfig()
+        loadWidgets()
+        loadClosets()
+        loadFolders()
+        loadTags()
+        loadSortOrder()
+        loadClothingItems()
+        loadClosetPhotos()
+        loadFunctionOrder()
+        loadSuitcasePreferences()
+        loadTransferHistory()
+        loadActiveLaundryTransfers()
+        loadActiveTrip()
+        loadCalendarEvents()
+        loadSchoolLessons()
+        loadCalendarPreferences()
+        loadTrashEvents()
+        loadReminders()
+        loadNotificationSettings()
+
+        islandTabs.clear()
+        islandTabs.addAll(loadIslandTabsFromPrefs())
+        favoriteShortcuts.clear()
+        favoriteShortcuts.addAll(loadFavoriteShortcutsFromPrefs())
     }
 }

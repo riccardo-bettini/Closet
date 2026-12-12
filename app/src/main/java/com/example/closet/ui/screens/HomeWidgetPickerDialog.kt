@@ -197,6 +197,7 @@ fun WidgetPickerDialog(
             tonalElevation = 8.dp,
             shadowElevation = 24.dp,
             modifier = Modifier
+                .adaptiveDialogWidth()
                 .fillMaxWidth(0.95f)
                 .fillMaxHeight(0.88f)
         ) {

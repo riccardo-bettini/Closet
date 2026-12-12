@@ -54,8 +54,10 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle as ComposeTextStyle
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.spring
@@ -70,13 +72,26 @@ import java.time.Instant
 import java.util.Locale
 import java.time.format.DateTimeFormatter
 
+@Stable
+class MoveDockedController {
+    var isSearchActive by mutableStateOf(false)
+    var selectedCount by mutableIntStateOf(0)
+    var canMove by mutableStateOf(false)
+    var clearSelectionTrigger by mutableIntStateOf(0)
+    var openCustomizeTrigger by mutableIntStateOf(0)
+    var openHistoryTrigger by mutableIntStateOf(0)
+    var executeMoveTrigger by mutableIntStateOf(0)
+}
+
 @Composable
 fun MoveClothingScreen(
     viewModel: ClosetViewModel,
-    isLaundryMode: Boolean,
-    onBack: () -> Unit
+    isLaundryMode: Boolean = false,
+    onBack: (() -> Unit)? = null,
+    dockedController: MoveDockedController? = null
 ) {
     val colors = LocalOneUIColors.current
+    val adaptive = LocalAdaptiveLayoutInfo.current
     val closets = viewModel.availableClosets
 
     val screenAccent = if (viewModel.useDistinctFunctionColors) {
@@ -111,7 +126,14 @@ fun MoveClothingScreen(
     var showSourceMenu by remember { mutableStateOf(false) }
     var showDestMenu by remember { mutableStateOf(false) }
 
-    var isSearchActive by remember { mutableStateOf(false) }
+    var localSearchActive by remember { mutableStateOf(false) }
+    val isSearchActive = if (dockedController != null) dockedController.isSearchActive else localSearchActive
+    fun setSearchActiveState(value: Boolean) {
+        localSearchActive = value
+        if (dockedController != null) {
+            dockedController.isSearchActive = value
+        }
+    }
     var searchQuery by remember { mutableStateOf("") }
     var filterTags by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showCustomizeSheet by remember { mutableStateOf(false) }
@@ -132,19 +154,19 @@ fun MoveClothingScreen(
 
     val handleBack: () -> Unit = {
         if (isSearchActive) {
-            isSearchActive = false
+            setSearchActiveState(false)
             searchQuery = ""
             filterTags = emptySet()
         } else if (currentFolder != null) {
             currentFolder = null
-        } else if (selectedQuantities.isNotEmpty()) {
+        } else if (selectedQuantities.isNotEmpty() && onBack != null) {
             showExitDialog = true
         } else {
-            onBack()
+            onBack?.invoke()
         }
     }
 
-    BackHandler(enabled = true) {
+    BackHandler(enabled = onBack != null || isSearchActive || currentFolder != null) {
         handleBack()
     }
 
@@ -219,6 +241,62 @@ fun MoveClothingScreen(
         selectedQuantities.values.sum()
     }
 
+    val isDockedMoveMode = dockedController != null
+    LaunchedEffect(totalSelectedPieces, sourceCloset, destCloset, isDockedMoveMode) {
+        if (isDockedMoveMode) {
+            dockedController?.selectedCount = totalSelectedPieces
+            dockedController?.canMove = totalSelectedPieces > 0 && sourceCloset != destCloset
+        }
+    }
+
+    LaunchedEffect(dockedController?.clearSelectionTrigger, isDockedMoveMode) {
+        val trigger = dockedController?.clearSelectionTrigger ?: 0
+        if (isDockedMoveMode && trigger > 0) {
+            if (!isLaundryMode) {
+                viewModel.savedMoveSelections.clear()
+            }
+            selectedQuantities.clear()
+        }
+    }
+
+    LaunchedEffect(dockedController?.openCustomizeTrigger, isDockedMoveMode) {
+        val trigger = dockedController?.openCustomizeTrigger ?: 0
+        if (isDockedMoveMode && trigger > 0) {
+            showCustomizeSheet = true
+        }
+    }
+
+    LaunchedEffect(dockedController?.openHistoryTrigger, isDockedMoveMode) {
+        val trigger = dockedController?.openHistoryTrigger ?: 0
+        if (isDockedMoveMode && trigger > 0) {
+            showHistorySheet = true
+        }
+    }
+
+    LaunchedEffect(dockedController?.executeMoveTrigger, isDockedMoveMode) {
+        val trigger = dockedController?.executeMoveTrigger ?: 0
+        if (isDockedMoveMode && trigger > 0 && totalSelectedPieces > 0 && sourceCloset != destCloset) {
+            if (isLaundryMode || viewModel.laundryDurationEnabled) {
+                viewModel.startLaundryTransfer(
+                    itemSelections = selectedQuantities.toMap(),
+                    fromCloset = sourceCloset,
+                    toCloset = destCloset,
+                    isLaundry = isLaundryMode
+                )
+            } else {
+                viewModel.transferSuitcaseItems(
+                    itemSelections = selectedQuantities.toMap(),
+                    fromCloset = sourceCloset,
+                    toCloset = destCloset
+                )
+            }
+            if (!isLaundryMode) {
+                viewModel.savedMoveSelections.clear()
+            }
+            selectedQuantities.clear()
+        }
+    }
+
     val topFadeColor = when {
         viewModel.currentTheme == AppTheme.AMOLED -> Color.Black
         colors.isDark -> Color(0xFF13171E)
@@ -257,37 +335,47 @@ fun MoveClothingScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 42.dp)
                     .padding(bottom = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = colors.surfaceSecondary,
-                    border = BorderStroke(0.8.dp, colors.cardBorder),
-                    tonalElevation = 2.dp,
-                    shadowElevation = 4.dp,
-                    modifier = Modifier.size(42.dp)
+                AnimatedVisibility(
+                    visible = onBack != null,
+                    enter = fadeIn(tween(200)) + expandHorizontally(tween(220)),
+                    exit = fadeOut(tween(160)) + shrinkHorizontally(tween(200))
                 ) {
-                    IconButton(
-                        onClick = handleBack,
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Torna alle funzioni",
-                            tint = screenAccent,
-                            modifier = Modifier.size(20.dp)
-                        )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Surface(
+                            shape = CircleShape,
+                            color = colors.surfaceSecondary,
+                            border = BorderStroke(0.8.dp, colors.cardBorder),
+                            tonalElevation = 2.dp,
+                            shadowElevation = 4.dp,
+                            modifier = Modifier.size(42.dp)
+                        ) {
+                            IconButton(
+                                onClick = handleBack,
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = "Torna alle funzioni",
+                                    tint = screenAccent,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.width(14.dp))
                     }
                 }
 
                 Text(
                     text = if (isLaundryMode) "Panni" else "Spostamento",
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.Bold,
+                    fontSize = adaptive.titleFontSize,
+                    fontWeight = FontWeight.ExtraBold,
                     color = colors.textPrimary,
-                    letterSpacing = 0.3.sp
+                    letterSpacing = 0.5.sp
                 )
             }
 
@@ -579,17 +667,19 @@ fun MoveClothingScreen(
                 }
             }
 
+            val gridCols = adaptive.closetPhotosColumns
+
+            @Composable
+            fun MoveItemsContent(modifier: Modifier) {
             Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
+                modifier = modifier
             ) {
                 if (viewMode == ViewMode.GRID) {
                     LazyVerticalGrid(
-                        columns = GridCells.Fixed(2),
+                        columns = GridCells.Fixed(gridCols),
                         state = gridState,
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(top = 8.dp, bottom = 90.dp),
+                        contentPadding = PaddingValues(top = 8.dp, bottom = if (isDockedMoveMode) 150.dp else 90.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
@@ -612,7 +702,7 @@ fun MoveClothingScreen(
                         }
 
                         if (visibleItemsInSource.isEmpty() && (currentFolder != null || availableFoldersInSource.isEmpty())) {
-                            item(span = { GridItemSpan(2) }) {
+                            item(span = { GridItemSpan(gridCols) }) {
                                 EmptyClosetState(isFolder = currentFolder != null, isSearch = isSearchActive)
                             }
                         } else {
@@ -652,7 +742,7 @@ fun MoveClothingScreen(
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(top = 8.dp, bottom = 90.dp),
+                        contentPadding = PaddingValues(top = 8.dp, bottom = if (isDockedMoveMode) 150.dp else 90.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         if (currentFolder == null && availableFoldersInSource.isNotEmpty()) {
@@ -732,10 +822,136 @@ fun MoveClothingScreen(
                         .zIndex(10f)
                 )
             }
+            }
+
+            if (adaptive.isWideLayout) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    MoveItemsContent(
+                        modifier = Modifier
+                            .weight(0.60f)
+                            .fillMaxHeight()
+                    )
+
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = colors.cardBackground,
+                        border = BorderStroke(0.5.dp, colors.cardBorder),
+                        tonalElevation = 3.dp,
+                        shadowElevation = 6.dp,
+                        modifier = Modifier
+                            .weight(0.40f)
+                            .fillMaxHeight()
+                            .padding(bottom = if (isDockedMoveMode) 72.dp else 14.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text(
+                                text = "Riepilogo",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = colors.textPrimary
+                            )
+                            Text(
+                                text = "Origine: $sourceCloset\nDestinazione: $destCloset",
+                                fontSize = 13.sp,
+                                color = colors.textSecondary,
+                                lineHeight = 18.sp
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = screenAccent.copy(alpha = 0.12f),
+                                border = BorderStroke(0.8.dp, screenAccent.copy(alpha = 0.35f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "Capi selezionati",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colors.textPrimary
+                                    )
+                                    Text(
+                                        text = "$totalSelectedPieces",
+                                        fontSize = 18.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = screenAccent
+                                    )
+                                }
+                            }
+                            if (totalSelectedPieces > 0) {
+                                OutlinedButton(
+                                    onClick = { selectedQuantities.clear() },
+                                    shape = CircleShape,
+                                    modifier = Modifier.fillMaxWidth().height(40.dp)
+                                ) {
+                                    Text("Azzera selezione", fontSize = 13.sp, color = colors.textPrimary)
+                                }
+                            }
+                            if (!isDockedMoveMode) {
+                                val canMove = totalSelectedPieces > 0 && sourceCloset != destCloset
+                                Button(
+                                    onClick = {
+                                        if (isLaundryMode || viewModel.laundryDurationEnabled) {
+                                            viewModel.startLaundryTransfer(
+                                                itemSelections = selectedQuantities.toMap(),
+                                                fromCloset = sourceCloset,
+                                                toCloset = destCloset,
+                                                isLaundry = isLaundryMode
+                                            )
+                                        } else {
+                                            viewModel.transferSuitcaseItems(
+                                                itemSelections = selectedQuantities.toMap(),
+                                                fromCloset = sourceCloset,
+                                                toCloset = destCloset
+                                            )
+                                        }
+                                        selectedQuantities.clear()
+                                        onBack?.invoke()
+                                    },
+                                    enabled = canMove,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = screenAccent,
+                                        disabledContainerColor = screenAccent.copy(alpha = 0.35f)
+                                    ),
+                                    shape = CircleShape,
+                                    modifier = Modifier.fillMaxWidth().height(42.dp)
+                                ) {
+                                    Text(
+                                        text = "Sposta",
+                                        color = if (canMove) Color.White else Color.White.copy(alpha = 0.6f),
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                MoveItemsContent(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                )
+            }
         }
 
         AnimatedVisibility(
-            visible = !isSearchActive,
+            visible = !isSearchActive && (onBack != null || (isLaundryMode && dockedController == null)),
             enter = fadeIn(tween(200)) + slideInVertically(initialOffsetY = { it / 2 }),
             exit = fadeOut(tween(150)) + slideOutVertically(targetOffsetY = { it / 2 }),
             modifier = Modifier
@@ -762,9 +978,13 @@ fun MoveClothingScreen(
                     TextButton(
                         onClick = {
                             if (selectedQuantities.isNotEmpty()) {
-                                showExitDialog = true
+                                if (onBack != null) {
+                                    showExitDialog = true
+                                } else {
+                                    selectedQuantities.clear()
+                                }
                             } else {
-                                onBack()
+                                onBack?.invoke()
                             }
                         }
                     ) {
@@ -782,7 +1002,7 @@ fun MoveClothingScreen(
                             .size(38.dp)
                             .clip(CircleShape)
                             .background(if (isSearchActive) screenAccent else colors.surfaceSecondary)
-                            .clickable { isSearchActive = !isSearchActive },
+                            .clickable { setSearchActiveState(!isSearchActive) },
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -845,7 +1065,7 @@ fun MoveClothingScreen(
                                 )
                             }
                             selectedQuantities.clear()
-                            onBack()
+                            onBack?.invoke()
                         },
                         enabled = canMove,
                         colors = ButtonDefaults.buttonColors(
@@ -982,7 +1202,7 @@ fun MoveClothingScreen(
                         }
                         Button(
                             onClick = {
-                                isSearchActive = false
+                                setSearchActiveState(false)
                                 searchQuery = ""
                                 filterTags = emptySet()
                             },
@@ -1039,7 +1259,7 @@ fun MoveClothingScreen(
                                 viewModel.savedMoveSelections.putAll(selectedQuantities)
                             }
                             showExitDialog = false
-                            onBack()
+                            onBack?.invoke()
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = screenAccent),
                         shape = CircleShape,
@@ -1064,7 +1284,7 @@ fun MoveClothingScreen(
                                 }
                                 selectedQuantities.clear()
                                 showExitDialog = false
-                                onBack()
+                                onBack?.invoke()
                             }
                         ) {
                             Text("Scarta modifiche", color = Color(0xFFE55353), fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
@@ -1577,6 +1797,7 @@ fun SuitcaseClothingGridCard(
     onDecrement: () -> Unit
 ) {
     val colors = LocalOneUIColors.current
+    val adaptive = LocalAdaptiveLayoutInfo.current
     val isSelected = selectedQty > 0
 
     Surface(
@@ -1721,6 +1942,7 @@ fun SuitcaseClothingListCard(
     onDecrement: () -> Unit
 ) {
     val colors = LocalOneUIColors.current
+    val adaptive = LocalAdaptiveLayoutInfo.current
     val isSelected = selectedQty > 0
 
     val subtitle = remember(item.folderName, item.tags) {

@@ -15,8 +15,8 @@ android {
         applicationId = "com.example.closet"
         minSdk = 26
         targetSdk = 35
-        versionCode = 134
-        versionName = "1.5.09"
+        versionCode = 161
+        versionName = "1.5.36"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

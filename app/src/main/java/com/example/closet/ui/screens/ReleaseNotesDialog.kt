@@ -14,7 +14,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -171,11 +176,6 @@ fun ReleaseNotesDialog(
                                 )
                             }
                         }
-                        Text(
-                            text = "Tutte le novità del main update",
-                            fontSize = 13.sp,
-                            color = colors.textSecondary
-                        )
                     }
                 }
 
@@ -188,11 +188,33 @@ fun ReleaseNotesDialog(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                // Lista delle novità con scroll
+                // Lista delle novità con scroll e sfumatura in cima e in basso
+                val scrollState = rememberScrollState()
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .verticalScroll(rememberScrollState()),
+                        .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                        .drawWithContent {
+                            drawContent()
+                            val fadePx = 28.dp.toPx()
+                            val topFade = if (scrollState.canScrollBackward) fadePx else 0f
+                            val bottomFade = if (scrollState.canScrollForward) fadePx else 0f
+                            val h = size.height
+                            if (h > 0f && (topFade > 0f || bottomFade > 0f)) {
+                                val topStop = (topFade / h).coerceIn(0f, 0.45f)
+                                val bottomStop = (1f - (bottomFade / h)).coerceIn(0.55f, 1f)
+                                drawRect(
+                                    brush = Brush.verticalGradient(
+                                        0f to if (topFade > 0f) Color.Transparent else Color.Black,
+                                        topStop to Color.Black,
+                                        bottomStop to Color.Black,
+                                        1f to if (bottomFade > 0f) Color.Transparent else Color.Black
+                                    ),
+                                    blendMode = BlendMode.DstIn
+                                )
+                            }
+                        }
+                        .verticalScroll(scrollState),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     releaseCategories.forEach { category ->

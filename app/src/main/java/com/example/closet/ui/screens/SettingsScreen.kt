@@ -1,7 +1,12 @@
 package com.example.closet.ui.screens
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
+import com.example.closet.ui.backup.BackupSummary
+import com.example.closet.ui.backup.ClosetBackupManager
 import com.example.closet.ui.viewmodel.ClosetSwipeDirection
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
@@ -45,6 +50,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -55,6 +61,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.roundToInt
 
 // =========================================================================
@@ -133,9 +143,12 @@ enum class FavoriteActionType(
 ) {
     ADD_CLOTHING("ADD_CLOTHING", "Aggiungi capo"),
     SEARCH_WARDROBE("SEARCH_WARDROBE", "Cerca capo"),
+    WARDROBE("WARDROBE", "Armadio"),
     TORCH("TORCH", "Torcia"),
     CALENDAR("CALENDAR", "Calendario"),
     ADD_CALENDAR_EVENT("ADD_CALENDAR_EVENT", "Nuovo evento"),
+    REMINDERS("REMINDERS", "Promemoria"),
+    ADD_REMINDER("ADD_REMINDER", "Nuovo promemoria"),
     MOVE("MOVE", "Spostamento"),
     LAUNDRY("LAUNDRY", "Panni"),
     TRIP("TRIP", "Viaggio"),
@@ -172,7 +185,7 @@ enum class SettingsCategory(val title: String) {
     NAVIGATION("Navigazione & Schede"),
     THEME("Tema"),
     NOTIFICATIONS("Notifiche"),
-    RESET("Ripristino")
+    RESET("Backup e Ripristino")
 }
 
 @Composable
@@ -181,13 +194,17 @@ private fun SettingsCategoryCard(
     icon: ImageVector,
     iconTint: Color,
     iconBgColor: Color,
+    isSelected: Boolean = false,
     onClick: () -> Unit
 ) {
     val colors = LocalOneUIColors.current
     Surface(
         shape = RoundedCornerShape(24.dp),
-        color = colors.cardBackground,
-        border = BorderStroke(0.5.dp, colors.cardBorder),
+        color = if (isSelected) colors.accentContainer else colors.cardBackground,
+        border = BorderStroke(
+            width = if (isSelected) 1.2.dp else 0.5.dp,
+            color = if (isSelected) colors.accent.copy(alpha = 0.7f) else colors.cardBorder
+        ),
         tonalElevation = 2.dp,
         shadowElevation = 2.dp,
         modifier = Modifier
@@ -261,16 +278,37 @@ fun SettingsScreen(
     onToggleClosetSwipeChange: (Boolean) -> Unit = {},
     closetSwipeDirection: ClosetSwipeDirection = ClosetSwipeDirection.VERTICAL,
     onSelectClosetSwipeDirection: (ClosetSwipeDirection) -> Unit = {},
+    wheelHapticsEnabled: Boolean = true,
+    onToggleWheelHaptics: (Boolean) -> Unit = {},
+    wheelHapticIntensity: Float = 0.5f,
+    onWheelHapticIntensityChange: (Float) -> Unit = {},
+    landscapeViewEnabled: Boolean = true,
+    onToggleLandscapeView: (Boolean) -> Unit = {},
+    tabletViewEnabled: Boolean = true,
+    onToggleTabletView: (Boolean) -> Unit = {},
+    onExportBackup: suspend (Uri) -> Result<BackupSummary> = { Result.failure(IllegalStateException("Non configurato")) },
+    onInspectBackup: suspend (Uri) -> Result<BackupSummary> = { Result.failure(IllegalStateException("Non configurato")) },
+    onRestoreBackup: suspend (Uri) -> Result<BackupSummary> = { Result.failure(IllegalStateException("Non configurato")) },
     onOpenReleaseNotes: () -> Unit = {},
     onClearAllData: () -> Unit,
     onResetSettings: () -> Unit,
     onBack: () -> Unit
 ) {
     val colors = LocalOneUIColors.current
+    val adaptive = LocalAdaptiveLayoutInfo.current
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
 
     var currentCategory by remember { mutableStateOf<SettingsCategory?>(null) }
-    BackHandler(enabled = currentCategory != null) {
+    var isBackupBusy by remember { mutableStateOf(false) }
+    var backupBusyMessage by remember { mutableStateOf("") }
+    var pendingRestoreUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingRestoreSummary by remember { mutableStateOf<BackupSummary?>(null) }
+    var backupResultDialogTitle by remember { mutableStateOf<String?>(null) }
+    var backupResultDialogMessage by remember { mutableStateOf<String?>(null) }
+    var backupResultDialogIsError by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = !adaptive.isWideLayout && currentCategory != null && !isBackupBusy) {
         currentCategory = null
     }
 
@@ -278,6 +316,57 @@ fun SettingsScreen(
     var showFavoriteEditorDialog by remember { mutableStateOf(false) }
     var showResetSettingsDialog by remember { mutableStateOf(false) }
     var showClearDataDialog by remember { mutableStateOf(false) }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        if (uri != null) {
+            coroutineScope.launch {
+                isBackupBusy = true
+                backupBusyMessage = "Esportazione del backup in corso..."
+                val result = onExportBackup(uri)
+                isBackupBusy = false
+                result.onSuccess { summary ->
+                    backupResultDialogIsError = false
+                    backupResultDialogTitle = "Backup esportato"
+                    backupResultDialogMessage = buildString {
+                        append("Salvataggio completato con successo!\n\n")
+                        append("• Capi: ${summary.itemCount}\n")
+                        append("• Armadi: ${summary.closetCount}\n")
+                        append("• Cartelle: ${summary.folderCount}\n")
+                        append("• Eventi calendario: ${summary.eventCount}\n")
+                        append("• Promemoria: ${summary.reminderCount}\n")
+                        append("• Foto incluse: ${summary.photoCount}")
+                    }
+                }.onFailure { err ->
+                    backupResultDialogIsError = true
+                    backupResultDialogTitle = "Errore esportazione"
+                    backupResultDialogMessage = err.localizedMessage ?: "Impossibile creare il file di backup."
+                }
+            }
+        }
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            coroutineScope.launch {
+                isBackupBusy = true
+                backupBusyMessage = "Analisi del file di backup..."
+                val inspectResult = onInspectBackup(uri)
+                isBackupBusy = false
+                inspectResult.onSuccess { summary ->
+                    pendingRestoreUri = uri
+                    pendingRestoreSummary = summary
+                }.onFailure { err ->
+                    backupResultDialogIsError = true
+                    backupResultDialogTitle = "Backup non valido"
+                    backupResultDialogMessage = err.localizedMessage ?: "Il file selezionato non è un backup valido di Closet."
+                }
+            }
+        }
+    }
 
     var sliderHue by remember(currentAccentColor) {
         mutableFloatStateOf(extractHueFromColor(currentAccentColor))
@@ -308,123 +397,119 @@ fun SettingsScreen(
             .fillMaxSize()
             .background(Color.Transparent)
     ) {
-        AnimatedContent(
-            targetState = currentCategory,
-            transitionSpec = {
-                if (targetState != null) {
-                    (slideInHorizontally { width -> width / 3 } + fadeIn(tween(250)))
-                        .togetherWith(slideOutHorizontally { width -> -width / 3 } + fadeOut(tween(200)))
-                } else {
-                    (slideInHorizontally { width -> -width / 3 } + fadeIn(tween(250)))
-                        .togetherWith(slideOutHorizontally { width -> width / 3 } + fadeOut(tween(200)))
-                }
-            },
-            label = "SettingsCategoryTransition",
-            modifier = Modifier.fillMaxSize()
-        ) { category ->
-            when (category) {
-                null -> {
-                    val mainScrollState = rememberScrollState()
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(mainScrollState)
-                            .padding(horizontal = 20.dp)
-                            .padding(bottom = 56.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp)
-                    ) {
-                        // Intestazione con Titolo che scorre con il resto della schermata
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 18.dp, bottom = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Spacer(modifier = Modifier.width(52.dp))
-                            Text(
-                                text = "Impostazioni",
-                                fontSize = 28.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = colors.textPrimary,
-                                letterSpacing = 0.4.sp
-                            )
-                        }
+        val wideSelectedCategory = currentCategory ?: SettingsCategory.NAVIGATION
 
-                        // Categorie di impostazioni (senza descrizioni)
-                        SettingsSectionHeader(
-                            title = "Sezioni",
-                            icon = Icons.Outlined.Tune
-                        )
-
-                        SettingsCategoryCard(
-                            title = "Navigazione & Schede",
-                            icon = Icons.Outlined.TouchApp,
-                            iconTint = Color(0xFF10B981),
-                            iconBgColor = Color(0xFF10B981).copy(alpha = if (colors.isDark) 0.22f else 0.14f),
-                            onClick = { currentCategory = SettingsCategory.NAVIGATION }
-                        )
-
-                        SettingsCategoryCard(
-                            title = "Tema",
-                            icon = Icons.Outlined.Palette,
-                            iconTint = colors.accent,
-                            iconBgColor = colors.accent.copy(alpha = if (colors.isDark) 0.22f else 0.14f),
-                            onClick = { currentCategory = SettingsCategory.THEME }
-                        )
-
-                        SettingsCategoryCard(
-                            title = "Notifiche",
-                            icon = Icons.Outlined.Notifications,
-                            iconTint = Color(0xFF388AF6),
-                            iconBgColor = Color(0xFF388AF6).copy(alpha = if (colors.isDark) 0.22f else 0.14f),
-                            onClick = { currentCategory = SettingsCategory.NOTIFICATIONS }
-                        )
-
-                        SettingsCategoryCard(
-                            title = "Ripristino",
-                            icon = Icons.Outlined.RestartAlt,
-                            iconTint = Color(0xFFF97316),
-                            iconBgColor = Color(0xFFF97316).copy(alpha = if (colors.isDark) 0.22f else 0.14f),
-                            onClick = { currentCategory = SettingsCategory.RESET }
-                        )
-
-                        // Sezione Aggiornamento Software (rimane nella prima schermata)
-                        SettingsSectionHeader(
-                            title = "Aggiornamento Software",
-                            icon = Icons.Outlined.SystemUpdate
-                        )
-
-                        AppUpdateSection(
-                            currentVersionName = appVersionName,
-                            autoCheckUpdatesOnStartup = autoCheckUpdatesOnStartup,
-                            onToggleAutoCheckUpdates = onToggleAutoCheckUpdates,
-                            onOpenReleaseNotes = onOpenReleaseNotes
-                        )
-
-                        // Info Versione App e Autore
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 12.dp, bottom = 16.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = "Closet v$appVersionName",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = colors.textSecondary
-                            )
-                            Text(
-                                text = "Autore: Riccardo Bettini",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Normal,
-                                color = colors.textMuted
-                            )
-                        }
-                    }
+        @Composable
+        fun RenderSettingsMainPane(
+            selectedForHighlight: SettingsCategory?,
+            modifier: Modifier = Modifier
+        ) {
+            val mainScrollState = rememberScrollState()
+            Column(
+                modifier = modifier
+                    .verticalScroll(mainScrollState)
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 56.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = adaptive.headerTopPadding, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Spacer(modifier = Modifier.width(52.dp))
+                    Text(
+                        text = "Impostazioni",
+                        fontSize = adaptive.titleFontSize,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = colors.textPrimary,
+                        letterSpacing = 0.4.sp
+                    )
                 }
 
+                SettingsSectionHeader(
+                    title = "Sezioni",
+                    icon = Icons.Outlined.Tune
+                )
+
+                SettingsCategoryCard(
+                    title = "Navigazione & Schede",
+                    icon = Icons.Outlined.TouchApp,
+                    iconTint = Color(0xFF10B981),
+                    iconBgColor = Color(0xFF10B981).copy(alpha = if (colors.isDark) 0.22f else 0.14f),
+                    isSelected = selectedForHighlight == SettingsCategory.NAVIGATION,
+                    onClick = { currentCategory = SettingsCategory.NAVIGATION }
+                )
+
+                SettingsCategoryCard(
+                    title = "Tema",
+                    icon = Icons.Outlined.Palette,
+                    iconTint = colors.accent,
+                    iconBgColor = colors.accent.copy(alpha = if (colors.isDark) 0.22f else 0.14f),
+                    isSelected = selectedForHighlight == SettingsCategory.THEME,
+                    onClick = { currentCategory = SettingsCategory.THEME }
+                )
+
+                SettingsCategoryCard(
+                    title = "Notifiche",
+                    icon = Icons.Outlined.Notifications,
+                    iconTint = Color(0xFF388AF6),
+                    iconBgColor = Color(0xFF388AF6).copy(alpha = if (colors.isDark) 0.22f else 0.14f),
+                    isSelected = selectedForHighlight == SettingsCategory.NOTIFICATIONS,
+                    onClick = { currentCategory = SettingsCategory.NOTIFICATIONS }
+                )
+
+                SettingsCategoryCard(
+                    title = "Backup e Ripristino",
+                    icon = Icons.Outlined.Backup,
+                    iconTint = Color(0xFFF97316),
+                    iconBgColor = Color(0xFFF97316).copy(alpha = if (colors.isDark) 0.22f else 0.14f),
+                    isSelected = selectedForHighlight == SettingsCategory.RESET,
+                    onClick = { currentCategory = SettingsCategory.RESET }
+                )
+
+                SettingsSectionHeader(
+                    title = "Aggiornamento Software",
+                    icon = Icons.Outlined.SystemUpdate
+                )
+
+                AppUpdateSection(
+                    currentVersionName = appVersionName,
+                    autoCheckUpdatesOnStartup = autoCheckUpdatesOnStartup,
+                    onToggleAutoCheckUpdates = onToggleAutoCheckUpdates,
+                    onOpenReleaseNotes = onOpenReleaseNotes
+                )
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 12.dp, bottom = 16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = "Closet v$appVersionName",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.textSecondary
+                    )
+                    Text(
+                        text = "Autore: Riccardo Bettini",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Normal,
+                        color = colors.textMuted
+                    )
+                }
+            }
+        }
+
+        @Composable
+        fun RenderSettingsCategoryDetail(
+            detailCat: SettingsCategory,
+            showBackSpacer: Boolean
+        ) {
+            when (detailCat) {
                 SettingsCategory.NAVIGATION -> {
                     val navScrollState = rememberScrollState()
                     Column(
@@ -438,13 +523,15 @@ fun SettingsScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = 18.dp, bottom = 4.dp),
+                                .padding(top = adaptive.headerTopPadding, bottom = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Spacer(modifier = Modifier.width(52.dp))
+                            if (showBackSpacer) {
+                                Spacer(modifier = Modifier.width(52.dp))
+                            }
                             Text(
                                 text = "Navigazione",
-                                fontSize = 28.sp,
+                                fontSize = adaptive.titleFontSize,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = colors.textPrimary,
                                 letterSpacing = 0.4.sp
@@ -481,7 +568,7 @@ fun SettingsScreen(
                                 SettingsActionRow(
                                     icon = Icons.Outlined.Star,
                                     iconTint = Color(0xFFEAB308),
-                                    title = "Gestione funzioni preferite (★)",
+                                    title = "Gestione preferiti",
                                     onClick = { showFavoriteEditorDialog = true }
                                 )
                             }
@@ -533,19 +620,12 @@ fun SettingsScreen(
                                                 modifier = Modifier.size(20.dp)
                                             )
                                         }
-                                        Column {
-                                            Text(
-                                                text = "Cambia armadio con swipe",
-                                                fontSize = 14.5.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = colors.textPrimary
-                                            )
-                                            Text(
-                                                text = "Scorri sul selettore per cambiare armadio",
-                                                fontSize = 12.sp,
-                                                color = colors.textSecondary
-                                            )
-                                        }
+                                        Text(
+                                            text = "Cambia armadio con swipe",
+                                            fontSize = 14.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = colors.textPrimary
+                                        )
                                     }
 
                                     Switch(
@@ -580,6 +660,216 @@ fun SettingsScreen(
                                 }
                             }
                         }
+
+                        SettingsSectionHeader(
+                            title = "Selettori e feedback",
+                            icon = Icons.Outlined.TouchApp
+                        )
+
+                        Surface(
+                            shape = RoundedCornerShape(24.dp),
+                            color = colors.cardBackground,
+                            border = BorderStroke(0.5.dp, colors.cardBorder),
+                            tonalElevation = 2.dp,
+                            shadowElevation = 2.dp,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            val view = LocalView.current
+                            var lastHapticPreviewStep by remember {
+                                mutableIntStateOf((wheelHapticIntensity * 20).roundToInt())
+                            }
+                            Column(
+                                modifier = Modifier.padding(18.dp),
+                                verticalArrangement = Arrangement.spacedBy(16.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable { onToggleWheelHaptics(!wheelHapticsEnabled) }
+                                        .padding(vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(end = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .clip(CircleShape)
+                                                .background(colors.accentContainer),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Vibration,
+                                                contentDescription = null,
+                                                tint = colors.accent,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                        Text(
+                                            text = "Feedback aptico orologio",
+                                            color = colors.textPrimary,
+                                            fontSize = 14.5.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    Switch(
+                                        checked = wheelHapticsEnabled,
+                                        onCheckedChange = onToggleWheelHaptics,
+                                        colors = SwitchDefaults.colors(
+                                            checkedThumbColor = Color.White,
+                                            checkedTrackColor = colors.accent,
+                                            uncheckedThumbColor = colors.textSecondary,
+                                            uncheckedTrackColor = colors.surfaceSecondary
+                                        ),
+                                        modifier = Modifier.scale(0.88f)
+                                    )
+                                }
+
+                                if (wheelHapticsEnabled) {
+                                    HorizontalDivider(color = colors.cardBorder)
+
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                text = "Intensità feedback",
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = colors.textSecondary
+                                            )
+                                            Text(
+                                                text = "${(wheelHapticIntensity * 100).roundToInt()}%",
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = colors.accent
+                                            )
+                                        }
+
+                                        Slider(
+                                            value = wheelHapticIntensity,
+                                            onValueChange = { newVal ->
+                                                val clamped = newVal.coerceIn(0.1f, 1.0f)
+                                                onWheelHapticIntensityChange(clamped)
+                                                val step = (clamped * 20).roundToInt()
+                                                if (step != lastHapticPreviewStep) {
+                                                    lastHapticPreviewStep = step
+                                                    performCustomTickHaptic(context, view, clamped)
+                                                }
+                                            },
+                                            valueRange = 0.1f..1.0f,
+                                            colors = SliderDefaults.colors(
+                                                thumbColor = colors.accent,
+                                                activeTrackColor = colors.accent,
+                                                inactiveTrackColor = colors.surfaceSecondary
+                                            ),
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Sezione Schermo & Orientamento
+                        SettingsSectionHeader(
+                            title = "Schermo & Orientamento",
+                            icon = Icons.Outlined.ScreenRotation
+                        )
+
+                        Surface(
+                            shape = RoundedCornerShape(24.dp),
+                            color = colors.cardBackground,
+                            border = BorderStroke(0.5.dp, colors.cardBorder),
+                            tonalElevation = 2.dp,
+                            shadowElevation = 2.dp,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable { onToggleLandscapeView(!landscapeViewEnabled) }
+                                        .padding(vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                        Text(
+                                            text = "Layout orizzontale (Landscape)",
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = colors.textPrimary
+                                        )
+                                        Text(
+                                            text = "Adatta l'interfaccia quando ruoti il telefono.",
+                                            fontSize = 12.sp,
+                                            color = colors.textSecondary
+                                        )
+                                    }
+                                    Switch(
+                                        checked = landscapeViewEnabled,
+                                        onCheckedChange = onToggleLandscapeView,
+                                        colors = SwitchDefaults.colors(
+                                            checkedThumbColor = Color.White,
+                                            checkedTrackColor = colors.accent,
+                                            uncheckedThumbColor = colors.textSecondary,
+                                            uncheckedTrackColor = colors.surfaceSecondary
+                                        ),
+                                        modifier = Modifier.scale(0.88f)
+                                    )
+                                }
+
+                                HorizontalDivider(color = colors.cardBorder)
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable { onToggleTabletView(!tabletViewEnabled) }
+                                        .padding(vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                        Text(
+                                            text = "Layout Tablet / Schermi grandi",
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = colors.textPrimary
+                                        )
+                                        Text(
+                                            text = "Mostra viste a due colonne e griglie estese.",
+                                            fontSize = 12.sp,
+                                            color = colors.textSecondary
+                                        )
+                                    }
+                                    Switch(
+                                        checked = tabletViewEnabled,
+                                        onCheckedChange = onToggleTabletView,
+                                        colors = SwitchDefaults.colors(
+                                            checkedThumbColor = Color.White,
+                                            checkedTrackColor = colors.accent,
+                                            uncheckedThumbColor = colors.textSecondary,
+                                            uncheckedTrackColor = colors.surfaceSecondary
+                                        ),
+                                        modifier = Modifier.scale(0.88f)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -596,13 +886,15 @@ fun SettingsScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = 18.dp, bottom = 4.dp),
+                                .padding(top = adaptive.headerTopPadding, bottom = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Spacer(modifier = Modifier.width(52.dp))
+                            if (showBackSpacer) {
+                                Spacer(modifier = Modifier.width(52.dp))
+                            }
                             Text(
                                 text = "Tema",
-                                fontSize = 28.sp,
+                                fontSize = adaptive.titleFontSize,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = colors.textPrimary,
                                 letterSpacing = 0.4.sp
@@ -813,13 +1105,15 @@ fun SettingsScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = 18.dp, bottom = 4.dp),
+                                .padding(top = adaptive.headerTopPadding, bottom = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Spacer(modifier = Modifier.width(52.dp))
+                            if (showBackSpacer) {
+                                Spacer(modifier = Modifier.width(52.dp))
+                            }
                             Text(
                                 text = "Notifiche",
-                                fontSize = 28.sp,
+                                fontSize = adaptive.titleFontSize,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = colors.textPrimary,
                                 letterSpacing = 0.4.sp
@@ -872,19 +1166,12 @@ fun SettingsScreen(
                                                 modifier = Modifier.size(20.dp)
                                             )
                                         }
-                                        Column {
-                                            Text(
-                                                text = "Suono notifiche",
-                                                fontSize = 14.5.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = colors.textPrimary
-                                            )
-                                            Text(
-                                                text = "Suono acustico all'arrivo dei promemoria",
-                                                fontSize = 12.sp,
-                                                color = colors.textSecondary
-                                            )
-                                        }
+                                        Text(
+                                            text = "Suono notifiche",
+                                            fontSize = 14.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = colors.textPrimary
+                                        )
                                     }
 
                                     Switch(
@@ -931,19 +1218,12 @@ fun SettingsScreen(
                                                 modifier = Modifier.size(20.dp)
                                             )
                                         }
-                                        Column {
-                                            Text(
-                                                text = "Vibrazione notifiche",
-                                                fontSize = 14.5.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = colors.textPrimary
-                                            )
-                                            Text(
-                                                text = "Vibrazione allo scatto dei promemoria",
-                                                fontSize = 12.sp,
-                                                color = colors.textSecondary
-                                            )
-                                        }
+                                        Text(
+                                            text = "Vibrazione notifiche",
+                                            fontSize = 14.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = colors.textPrimary
+                                        )
                                     }
 
                                     Switch(
@@ -976,18 +1256,78 @@ fun SettingsScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = 18.dp, bottom = 4.dp),
+                                .padding(top = adaptive.headerTopPadding, bottom = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Spacer(modifier = Modifier.width(52.dp))
+                            if (showBackSpacer) {
+                                Spacer(modifier = Modifier.width(52.dp))
+                            }
                             Text(
-                                text = "Ripristino",
-                                fontSize = 28.sp,
+                                text = "Backup e Ripristino",
+                                fontSize = adaptive.titleFontSize,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = colors.textPrimary,
                                 letterSpacing = 0.4.sp
                             )
                         }
+
+                        SettingsSectionHeader(
+                            title = "Backup dei dati",
+                            icon = Icons.Outlined.Backup
+                        )
+
+                        Surface(
+                            shape = RoundedCornerShape(24.dp),
+                            color = colors.cardBackground,
+                            border = BorderStroke(0.5.dp, colors.cardBorder),
+                            tonalElevation = 2.dp,
+                            shadowElevation = 2.dp,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(vertical = 6.dp)) {
+                                SettingsActionRow(
+                                    icon = Icons.Outlined.FileUpload,
+                                    iconTint = colors.accent,
+                                    title = "Esporta backup completo",
+                                    onClick = {
+                                        if (!isBackupBusy) {
+                                            exportBackupLauncher.launch(ClosetBackupManager.suggestedFileName())
+                                        }
+                                    }
+                                )
+
+                                HorizontalDivider(
+                                    color = colors.cardBorder,
+                                    modifier = Modifier.padding(horizontal = 16.dp)
+                                )
+
+                                SettingsActionRow(
+                                    icon = Icons.Outlined.FileDownload,
+                                    iconTint = Color(0xFF10B981),
+                                    title = "Importa backup (.zip)",
+                                    onClick = {
+                                        if (!isBackupBusy) {
+                                            importBackupLauncher.launch(
+                                                arrayOf(
+                                                    "application/zip",
+                                                    "application/x-zip-compressed",
+                                                    "application/octet-stream",
+                                                    "*/*"
+                                                )
+                                            )
+                                        }
+                                    }
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = "Il file .zip include capi, armadi, cartelle, foto, calendario, promemoria, impostazioni e pagine Home.",
+                            color = colors.textSecondary,
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp,
+                            modifier = Modifier.padding(horizontal = 6.dp)
+                        )
 
                         SettingsSectionHeader(
                             title = "Opzioni di ripristino",
@@ -1025,6 +1365,72 @@ fun SettingsScreen(
                             }
                         }
                     }
+                }
+            }
+        }
+
+        AnimatedContent(
+            targetState = if (adaptive.isWideLayout) null else currentCategory,
+            transitionSpec = {
+                if (targetState != null) {
+                    (slideInHorizontally { width -> width / 3 } + fadeIn(tween(250)))
+                        .togetherWith(slideOutHorizontally { width -> -width / 3 } + fadeOut(tween(200)))
+                } else {
+                    (slideInHorizontally { width -> -width / 3 } + fadeIn(tween(250)))
+                        .togetherWith(slideOutHorizontally { width -> width / 3 } + fadeOut(tween(200)))
+                }
+            },
+            label = "SettingsCategoryTransition",
+            modifier = Modifier.fillMaxSize()
+        ) { category ->
+            when (category) {
+                null -> {
+                    if (adaptive.isWideLayout) {
+                        Row(
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            RenderSettingsMainPane(
+                                selectedForHighlight = wideSelectedCategory,
+                                modifier = Modifier
+                                    .weight(0.38f)
+                                    .widthIn(max = 360.dp)
+                                    .fillMaxHeight()
+                            )
+
+                            Box(
+                                modifier = Modifier
+                                    .weight(0.62f)
+                                    .fillMaxHeight()
+                            ) {
+                                AnimatedContent(
+                                    targetState = wideSelectedCategory,
+                                    transitionSpec = {
+                                        fadeIn(tween(200)).togetherWith(fadeOut(tween(150)))
+                                    },
+                                    label = "WideSettingsDetailTransition",
+                                    modifier = Modifier.fillMaxSize()
+                                ) { detailCat ->
+                                    RenderSettingsCategoryDetail(
+                                        detailCat = detailCat,
+                                        showBackSpacer = false
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        RenderSettingsMainPane(
+                            selectedForHighlight = null,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
+
+                else -> {
+                    RenderSettingsCategoryDetail(
+                        detailCat = category,
+                        showBackSpacer = true
+                    )
                 }
             }
         }
@@ -1075,13 +1481,13 @@ fun SettingsScreen(
             shadowElevation = 6.dp,
             modifier = Modifier
                 .align(Alignment.TopStart)
-                .padding(start = 20.dp, top = 18.dp)
+                .padding(start = 20.dp, top = adaptive.headerTopPadding)
                 .size(40.dp)
                 .zIndex(20f)
         ) {
             IconButton(
                 onClick = {
-                    if (currentCategory != null) {
+                    if (!adaptive.isWideLayout && currentCategory != null) {
                         currentCategory = null
                     } else {
                         onBack()
@@ -1202,6 +1608,177 @@ fun SettingsScreen(
             dismissButton = {
                 TextButton(onClick = { showClearDataDialog = false }) {
                     Text("Annulla", color = colors.textPrimary)
+                }
+            }
+        )
+    }
+
+    val restoreUri = pendingRestoreUri
+    val restoreSummary = pendingRestoreSummary
+    if (restoreUri != null && restoreSummary != null) {
+        AlertDialog(
+            onDismissRequest = {
+                if (!isBackupBusy) {
+                    pendingRestoreUri = null
+                    pendingRestoreSummary = null
+                }
+            },
+            containerColor = colors.dialogBackground,
+            shape = RoundedCornerShape(26.dp),
+            title = {
+                Text(
+                    text = "Ripristinare il backup?",
+                    color = colors.textPrimary,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = buildString {
+                            append("Backup del ${restoreSummary.formattedDate} (v${restoreSummary.appVersionName})\n\n")
+                            append("Contenuto rilevato:\n")
+                            append("• Capi: ${restoreSummary.itemCount}\n")
+                            append("• Armadi: ${restoreSummary.closetCount}\n")
+                            append("• Cartelle: ${restoreSummary.folderCount}\n")
+                            append("• Eventi calendario: ${restoreSummary.eventCount}\n")
+                            append("• Promemoria: ${restoreSummary.reminderCount}\n")
+                            append("• Foto incluse: ${restoreSummary.photoCount}")
+                        },
+                        color = colors.textPrimary,
+                        fontSize = 13.5.sp,
+                        lineHeight = 19.sp
+                    )
+                    Text(
+                        text = "Tutti i dati e le foto attualmente presenti nell'app verranno sostituiti dal contenuto di questo backup.",
+                        color = Color(0xFFF97316),
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        lineHeight = 17.sp
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingRestoreUri = null
+                        pendingRestoreSummary = null
+                        coroutineScope.launch {
+                            isBackupBusy = true
+                            backupBusyMessage = "Ripristino dei dati e delle foto..."
+                            val restoreResult = onRestoreBackup(restoreUri)
+                            isBackupBusy = false
+                            restoreResult.onSuccess { summary ->
+                                backupResultDialogIsError = false
+                                backupResultDialogTitle = "Backup ripristinato"
+                                backupResultDialogMessage = "Dati ripristinati con successo!\n\nSono stati caricati ${summary.itemCount} capi, ${summary.closetCount} armadi, ${summary.eventCount} eventi, ${summary.reminderCount} promemoria e ${summary.photoCount} foto."
+                            }.onFailure { err ->
+                                backupResultDialogIsError = true
+                                backupResultDialogTitle = "Errore ripristino"
+                                backupResultDialogMessage = err.localizedMessage ?: "Si è verificato un errore durante il ripristino del backup."
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.accent),
+                    shape = CircleShape
+                ) {
+                    Text("Ripristina backup", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        pendingRestoreUri = null
+                        pendingRestoreSummary = null
+                    }
+                ) {
+                    Text("Annulla", color = colors.textPrimary)
+                }
+            }
+        )
+    }
+
+    if (isBackupBusy) {
+        Dialog(
+            onDismissRequest = {},
+            properties = DialogProperties(
+                dismissOnBackPress = false,
+                dismissOnClickOutside = false
+            )
+        ) {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = colors.dialogBackground,
+                border = BorderStroke(0.5.dp, colors.cardBorder),
+                tonalElevation = 8.dp,
+                shadowElevation = 16.dp
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 20.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    CircularProgressIndicator(
+                        color = colors.accent,
+                        modifier = Modifier.size(28.dp),
+                        strokeWidth = 3.dp
+                    )
+                    Text(
+                        text = backupBusyMessage.ifBlank { "Operazione in corso..." },
+                        color = colors.textPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+        }
+    }
+
+    val resultTitle = backupResultDialogTitle
+    val resultMsg = backupResultDialogMessage
+    if (resultTitle != null && resultMsg != null) {
+        AlertDialog(
+            onDismissRequest = {
+                backupResultDialogTitle = null
+                backupResultDialogMessage = null
+            },
+            containerColor = colors.dialogBackground,
+            shape = RoundedCornerShape(26.dp),
+            icon = {
+                Icon(
+                    imageVector = if (backupResultDialogIsError) Icons.Outlined.ErrorOutline else Icons.Outlined.CheckCircle,
+                    contentDescription = null,
+                    tint = if (backupResultDialogIsError) Color(0xFFE55353) else colors.accent,
+                    modifier = Modifier.size(30.dp)
+                )
+            },
+            title = {
+                Text(
+                    text = resultTitle,
+                    color = colors.textPrimary,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = resultMsg,
+                    color = colors.textSecondary,
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        backupResultDialogTitle = null
+                        backupResultDialogMessage = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.accent),
+                    shape = CircleShape
+                ) {
+                    Text("OK", color = Color.White, fontWeight = FontWeight.Bold)
                 }
             }
         )
@@ -1678,12 +2255,18 @@ fun getFavoriteActionVisual(
             Icons.Default.Add to colors.accent
         FavoriteActionType.SEARCH_WARDROBE ->
             Icons.Default.Search to Color(0xFF06B6D4)
+        FavoriteActionType.WARDROBE ->
+            Icons.Outlined.Checkroom to Color(0xFF3B82F6)
         FavoriteActionType.TORCH ->
             (if (isTorchOn) Icons.Filled.FlashlightOn else Icons.Outlined.FlashlightOff) to Color(0xFFEAB308)
         FavoriteActionType.CALENDAR ->
             Icons.Outlined.CalendarMonth to Color(0xFF388AF6)
         FavoriteActionType.ADD_CALENDAR_EVENT ->
             Icons.Default.EditCalendar to Color(0xFF388AF6)
+        FavoriteActionType.REMINDERS ->
+            Icons.Outlined.NotificationsActive to Color(0xFFF59E0B)
+        FavoriteActionType.ADD_REMINDER ->
+            Icons.Outlined.AddAlert to Color(0xFFF59E0B)
         FavoriteActionType.MOVE ->
             Icons.Outlined.SyncAlt to Color(0xFF10B981)
         FavoriteActionType.LAUNDRY ->

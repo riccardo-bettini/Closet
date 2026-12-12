@@ -1,6 +1,8 @@
 package com.example.closet.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -58,15 +60,27 @@ private enum class HistoryFilter(val label: String) {
     LAUNDRY("Panni")
 }
 
+@Stable
+class TransfersDockedController {
+    var requestClearHistoryTrigger by mutableIntStateOf(0)
+}
+
 @Composable
 fun TransfersActivityScreen(
     viewModel: ClosetViewModel,
-    onBack: () -> Unit,
+    onBack: (() -> Unit)? = null,
     onNavigateToLaundry: () -> Unit = {},
     onNavigateToMove: () -> Unit = {},
-    onNavigateToTrip: () -> Unit = {}
+    onNavigateToTrip: () -> Unit = {},
+    dockedController: TransfersDockedController? = null
 ) {
+    if (onBack != null) {
+        BackHandler(enabled = true) {
+            onBack()
+        }
+    }
     val colors = LocalOneUIColors.current
+    val adaptive = LocalAdaptiveLayoutInfo.current
     val screenAccent = if (viewModel.useDistinctFunctionColors) Color(0xFFF97316) else colors.accent
 
     var currentMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -89,6 +103,14 @@ fun TransfersActivityScreen(
     var transferToCancel by remember { mutableStateOf<ActiveLaundryTransfer?>(null) }
     var showCancelTripDialog by remember { mutableStateOf(false) }
     var showClearHistoryDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(dockedController?.requestClearHistoryTrigger) {
+        val trigger = dockedController?.requestClearHistoryTrigger ?: 0
+        if (dockedController != null && trigger > 0) {
+            showClearHistoryDialog = true
+            dockedController.requestClearHistoryTrigger = 0
+        }
+    }
     var selectedHistoryForDetail by remember { mutableStateOf<TransferHistoryItem?>(null) }
     var selectedActiveForDetail by remember { mutableStateOf<ActiveLaundryTransfer?>(null) }
 
@@ -133,20 +155,25 @@ fun TransfersActivityScreen(
                 .padding(start = 20.dp, end = 20.dp, top = 18.dp)
         ) {
             // Header Superiore One UI
+            val headerBackSpace by animateDpAsState(
+                targetValue = if (onBack != null) 52.dp else 0.dp,
+                animationSpec = tween(220),
+                label = "transfersHeaderBackSpace"
+            )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(40.dp),
+                    .heightIn(min = 42.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Spacer(modifier = Modifier.width(52.dp))
+                Spacer(modifier = Modifier.width(headerBackSpace))
 
                 Text(
                     text = "Trasferimenti",
-                    fontSize = 24.sp,
+                    fontSize = adaptive.titleFontSize,
                     fontWeight = FontWeight.ExtraBold,
                     color = colors.textPrimary,
-                    letterSpacing = 0.3.sp
+                    letterSpacing = 0.5.sp
                 )
             }
 
@@ -307,28 +334,35 @@ fun TransfersActivityScreen(
         )
 
         // Tasto Indietro Fluttuante e Fisso sullo schermo
-        Surface(
-            shape = CircleShape,
-            color = colors.surfaceSecondary,
-            border = BorderStroke(0.5.dp, colors.cardBorder),
-            tonalElevation = 4.dp,
-            shadowElevation = 6.dp,
+        // Tasto indietro circolare One UI in alto a sinistra
+        AnimatedVisibility(
+            visible = onBack != null,
+            enter = fadeIn(tween(200)) + scaleIn(initialScale = 0.85f),
+            exit = fadeOut(tween(160)) + scaleOut(targetScale = 0.85f),
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .padding(start = 20.dp, top = 18.dp)
-                .size(40.dp)
                 .zIndex(20f)
         ) {
-            IconButton(
-                onClick = onBack,
-                modifier = Modifier.fillMaxSize()
+            Surface(
+                shape = CircleShape,
+                color = colors.surfaceSecondary,
+                border = BorderStroke(0.5.dp, colors.cardBorder),
+                tonalElevation = 4.dp,
+                shadowElevation = 6.dp,
+                modifier = Modifier.size(40.dp)
             ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Torna alle funzioni",
-                    tint = screenAccent,
-                    modifier = Modifier.size(20.dp)
-                )
+                IconButton(
+                    onClick = { onBack?.invoke() },
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Torna alle funzioni",
+                        tint = screenAccent,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
         }
     }

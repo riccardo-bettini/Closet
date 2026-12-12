@@ -20,6 +20,17 @@ import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -36,6 +47,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.outlined.Delete
@@ -75,10 +87,11 @@ import kotlinx.coroutines.launch
 @Composable
 fun ClosetPhotosScreen(
     viewModel: ClosetViewModel,
-    onBack: () -> Unit
+    onBack: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val colors = LocalOneUIColors.current
+    val adaptive = LocalAdaptiveLayoutInfo.current
     val closets = viewModel.availableClosets
     val screenAccent = if (viewModel.useDistinctFunctionColors) Color(0xFF53B5A2) else colors.accent
 
@@ -107,6 +120,12 @@ fun ClosetPhotosScreen(
 
     BackHandler(enabled = photoViewerCloset != null) {
         photoViewerCloset = null
+    }
+
+    if (onBack != null && photoViewerCloset == null && !showFullCamera) {
+        BackHandler(enabled = true) {
+            onBack()
+        }
     }
 
     if (showFullCamera && selectedClosetForAction != null) {
@@ -155,39 +174,50 @@ fun ClosetPhotosScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(40.dp),
+                    .heightIn(min = 42.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = colors.surfaceSecondary,
-                    border = BorderStroke(0.5.dp, colors.cardBorder),
-                    tonalElevation = 4.dp,
-                    shadowElevation = 6.dp,
-                    modifier = Modifier.size(40.dp)
+                AnimatedVisibility(
+                    visible = onBack != null,
+                    enter = fadeIn(tween(200)) + expandHorizontally(tween(220)),
+                    exit = fadeOut(tween(160)) + shrinkHorizontally(tween(200))
                 ) {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Torna alle funzioni",
-                            tint = screenAccent,
-                            modifier = Modifier.size(20.dp)
-                        )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Surface(
+                            shape = CircleShape,
+                            color = colors.surfaceSecondary,
+                            border = BorderStroke(0.5.dp, colors.cardBorder),
+                            tonalElevation = 4.dp,
+                            shadowElevation = 6.dp,
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            IconButton(
+                                onClick = { onBack?.invoke() },
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = "Torna alle funzioni",
+                                    tint = screenAccent,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.width(12.dp))
                     }
                 }
 
-                Spacer(modifier = Modifier.width(12.dp))
-
                 Text(
                     text = "Foto armadio",
-                    fontSize = 24.sp,
+                    fontSize = adaptive.titleFontSize,
                     fontWeight = FontWeight.ExtraBold,
                     color = colors.textPrimary,
                     letterSpacing = 0.5.sp,
-                    modifier = Modifier.weight(1f)
+                    maxLines = 1,
+                    modifier = Modifier
+                        .weight(1f)
+                        .basicMarquee()
                 )
 
                 // Spazio segnaposto riservato al tasto Info (40.dp) per allineamento e bilanciamento perfetto
@@ -197,7 +227,7 @@ fun ClosetPhotosScreen(
             Spacer(modifier = Modifier.height(16.dp))
 
             LazyVerticalGrid(
-                columns = GridCells.Fixed(2),
+                columns = GridCells.Fixed(adaptive.closetPhotosColumns),
                 modifier = Modifier.fillMaxSize(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -224,102 +254,159 @@ fun ClosetPhotosScreen(
     if (selectedClosetForAction != null && !showFullCamera) {
         val activeCloset = selectedClosetForAction!!
 
-        ModalBottomSheet(
+        Dialog(
             onDismissRequest = { selectedClosetForAction = null },
-            containerColor = colors.dialogBackground,
-            dragHandle = {
-                Box(
-                    modifier = Modifier
-                        .padding(vertical = 10.dp)
-                        .width(40.dp)
-                        .height(4.dp)
-                        .background(colors.textSecondary.copy(alpha = 0.3f), CircleShape)
-                )
-            },
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+            properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
-            Column(
+            Surface(
+                shape = RoundedCornerShape(28.dp),
+                color = colors.dialogBackground,
+                border = BorderStroke(0.8.dp, colors.cardBorder),
+                tonalElevation = 8.dp,
+                shadowElevation = 20.dp,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp)
-                    .padding(bottom = 36.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                    .adaptiveDialogWidth()
+                    .fillMaxWidth(0.92f)
             ) {
-                Text(
-                    text = activeCloset,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = colors.textPrimary
-                )
-                Text(
-                    text = "Aggiungi una foto panoramica per questo armadio",
-                    fontSize = 13.sp,
-                    color = colors.textSecondary
-                )
-
-                Spacer(modifier = Modifier.height(4.dp))
-
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = colors.surfaceSecondary,
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable {
-                            val hasPerm = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-                            if (hasPerm) {
-                                showFullCamera = true
-                            } else {
-                                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-                            }
-                        }
+                        .padding(horizontal = 22.dp, vertical = 22.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Box(
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = screenAccent.copy(alpha = 0.14f)
+                            ) {
+                                Text(
+                                    text = "FOTO ARMADIO",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = screenAccent,
+                                    letterSpacing = 0.6.sp,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                            Text(
+                                text = activeCloset,
+                                fontSize = 21.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        IconButton(
+                            onClick = { selectedClosetForAction = null },
                             modifier = Modifier
                                 .size(36.dp)
                                 .clip(CircleShape)
-                                .background(colors.accentContainer),
-                            contentAlignment = Alignment.Center
+                                .background(colors.surfaceSecondary)
                         ) {
-                            Icon(Icons.Outlined.PhotoCamera, contentDescription = null, tint = colors.accent, modifier = Modifier.size(20.dp))
-                        }
-                        Column {
-                            Text("Scatta foto", color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                            Text("Interfaccia fotocamera completa", color = colors.textSecondary, fontSize = 11.sp)
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Chiudi",
+                                tint = colors.textSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                     }
-                }
 
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = colors.surfaceSecondary,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            galleryLauncher.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
-                        }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    Text(
+                        text = "Scegli come aggiungere una foto panoramica per questo armadio.",
+                        fontSize = 13.sp,
+                        color = colors.textSecondary,
+                        lineHeight = 18.sp
+                    )
+
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = colors.cardBackground,
+                        border = BorderStroke(0.6.dp, colors.cardBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(22.dp))
+                            .clickable {
+                                val hasPerm = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+                                if (hasPerm) {
+                                    showFullCamera = true
+                                } else {
+                                    cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                }
+                            }
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .background(colors.surfaceSecondary),
-                            contentAlignment = Alignment.Center
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
-                            Icon(Icons.Outlined.PhotoLibrary, contentDescription = null, tint = colors.textPrimary, modifier = Modifier.size(20.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(screenAccent.copy(alpha = 0.16f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Outlined.PhotoCamera, contentDescription = null, tint = screenAccent, modifier = Modifier.size(22.dp))
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Scatta foto", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                Text("Apri fotocamera One UI", color = colors.textSecondary, fontSize = 12.sp)
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = colors.textMuted,
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
-                        Column {
-                            Text("Scegli dalla galleria", color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                            Text("Carica un'immagine salvata", color = colors.textSecondary, fontSize = 11.sp)
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = colors.cardBackground,
+                        border = BorderStroke(0.6.dp, colors.cardBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(22.dp))
+                            .clickable {
+                                galleryLauncher.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
+                            }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.surfaceSecondary),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Outlined.PhotoLibrary, contentDescription = null, tint = colors.textPrimary, modifier = Modifier.size(22.dp))
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Scegli dalla galleria", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                Text("Carica un'immagine salvata", color = colors.textSecondary, fontSize = 12.sp)
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = colors.textMuted,
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
                     }
                 }
@@ -427,49 +514,74 @@ fun ClosetPhotoViewerDialog(
     onExit: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val coroutineScope = rememberCoroutineScope()
+    var isVisible by remember { mutableStateOf(false) }
+    var isClosing by remember { mutableStateOf(false) }
     var showConfirmDeleteDialog by remember { mutableStateOf(false) }
 
+    LaunchedEffect(Unit) {
+        isVisible = true
+    }
+
+    fun closeWithAnimation(afterClose: () -> Unit) {
+        if (isClosing) return
+        isClosing = true
+        isVisible = false
+        coroutineScope.launch {
+            delay(200)
+            afterClose()
+        }
+    }
+
     Dialog(
-        onDismissRequest = onExit,
+        onDismissRequest = { closeWithAnimation(onExit) },
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
             decorFitsSystemWindows = false
         )
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color(0xFF090A0D))
+        AnimatedVisibility(
+            visible = isVisible,
+            enter = fadeIn(tween(240, easing = FastOutSlowInEasing)) +
+                    scaleIn(initialScale = 0.94f, animationSpec = tween(260, easing = FastOutSlowInEasing)),
+            exit = fadeOut(tween(180, easing = FastOutSlowInEasing)) +
+                    scaleOut(targetScale = 0.94f, animationSpec = tween(200, easing = FastOutSlowInEasing)),
+            modifier = Modifier.fillMaxSize()
         ) {
-            Image(
-                painter = rememberAsyncImagePainter(photoUri),
-                contentDescription = closetName,
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxSize()
-            )
-
-            Row(
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .windowInsetsPadding(WindowInsets.systemBars)
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                    .fillMaxSize()
+                    .background(Color(0xFF090A0D))
             ) {
-                IconButton(
-                    onClick = onExit,
+                Image(
+                    painter = rememberAsyncImagePainter(photoUri),
+                    contentDescription = closetName,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize()
+                )
+
+                Row(
                     modifier = Modifier
-                        .size(42.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.55f))
+                        .fillMaxWidth()
+                        .windowInsetsPadding(WindowInsets.systemBars)
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Esci",
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
+                    IconButton(
+                        onClick = { closeWithAnimation(onExit) },
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.55f))
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Esci",
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
 
                 Surface(
                     shape = CircleShape,
@@ -578,7 +690,7 @@ fun ClosetPhotoViewerDialog(
                     Button(
                         onClick = {
                             showConfirmDeleteDialog = false
-                            onDelete()
+                            closeWithAnimation(onDelete)
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE55353)),
                         shape = CircleShape
@@ -593,6 +705,7 @@ fun ClosetPhotoViewerDialog(
                 }
             )
         }
+        }
     }
 }
 
@@ -603,8 +716,26 @@ fun FullFormatCameraDialog(
     onDismiss: () -> Unit,
     onPhotoCaptured: (Uri) -> Unit
 ) {
+    val coroutineScope = rememberCoroutineScope()
+    var isVisible by remember { mutableStateOf(false) }
+    var isClosing by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        isVisible = true
+    }
+
+    fun closeWithAnimation(afterClose: () -> Unit) {
+        if (isClosing) return
+        isClosing = true
+        isVisible = false
+        coroutineScope.launch {
+            delay(220)
+            afterClose()
+        }
+    }
+
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { closeWithAnimation(onDismiss) },
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
             decorFitsSystemWindows = false
@@ -613,6 +744,7 @@ fun FullFormatCameraDialog(
         val context = LocalContext.current
         val lifecycleOwner = LocalLifecycleOwner.current
         val colors = LocalOneUIColors.current
+        val adaptive = rememberAdaptiveLayoutInfo()
 
         var lensFacing by remember { mutableIntStateOf(CameraSelector.LENS_FACING_BACK) }
         var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
@@ -681,10 +813,20 @@ fun FullFormatCameraDialog(
             }
         }
 
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black)
+        AnimatedVisibility(
+            visible = isVisible,
+            enter = fadeIn(tween(260, easing = FastOutSlowInEasing)) +
+                    slideInVertically(tween(280, easing = FastOutSlowInEasing)) { it / 10 } +
+                    scaleIn(initialScale = 0.94f, animationSpec = tween(280, easing = FastOutSlowInEasing)),
+            exit = fadeOut(tween(200, easing = FastOutSlowInEasing)) +
+                    slideOutVertically(tween(220, easing = FastOutSlowInEasing)) { it / 10 } +
+                    scaleOut(targetScale = 0.94f, animationSpec = tween(220, easing = FastOutSlowInEasing)),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
         ) {
             AndroidView(
                 factory = { ctx ->
@@ -735,6 +877,167 @@ fun FullFormatCameraDialog(
                 )
             }
 
+            if (adaptive.isWideLayout) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .windowInsetsPadding(WindowInsets.systemBars)
+                        .padding(horizontal = 18.dp, vertical = 12.dp)
+                ) {
+                    IconButton(
+                        onClick = { closeWithAnimation(onDismiss) },
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.5f))
+                    ) {
+                        Icon(Icons.Default.Close, contentDescription = "Chiudi", tint = Color.White)
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .fillMaxHeight()
+                            .width(116.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.55f),
+                            modifier = Modifier.clickable {
+                                val nextFlash = when (flashMode) {
+                                    ImageCapture.FLASH_MODE_OFF -> ImageCapture.FLASH_MODE_AUTO
+                                    ImageCapture.FLASH_MODE_AUTO -> ImageCapture.FLASH_MODE_ON
+                                    else -> ImageCapture.FLASH_MODE_OFF
+                                }
+                                flashMode = nextFlash
+                                imageCapture?.flashMode = nextFlash
+                            }
+                        ) {
+                            Text(
+                                text = when (flashMode) {
+                                    ImageCapture.FLASH_MODE_ON -> "⚡ ON"
+                                    ImageCapture.FLASH_MODE_AUTO -> "⚡ AUTO"
+                                    else -> "⚡ OFF"
+                                },
+                                color = if (flashMode == ImageCapture.FLASH_MODE_OFF) Color.White.copy(alpha = 0.7f) else colors.accent,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.55f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.15f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                val zoomOptions = if (minZoomRatio <= 0.7f) {
+                                    listOf(0.6f, 1.0f, 2.0f)
+                                } else {
+                                    listOf(1.0f, 2.0f, 3.0f)
+                                }
+                                zoomOptions.forEach { z ->
+                                    val isSupported = z >= minZoomRatio && z <= maxZoomRatio
+                                    val isCurrent = kotlin.math.abs(currentZoomRatio - z) < 0.25f
+                                    Box(
+                                        modifier = Modifier
+                                            .size(30.dp)
+                                            .clip(CircleShape)
+                                            .background(if (isCurrent) colors.accent else Color.Transparent)
+                                            .clickable(enabled = isSupported) { cameraControl?.setZoomRatio(z) },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = if (z == 0.6f) ".6" else "${z.toInt()}",
+                                            color = if (isCurrent) Color.White else if (isSupported) Color.White.copy(alpha = 0.8f) else Color.White.copy(alpha = 0.3f),
+                                            fontSize = 12.sp,
+                                            fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .size(76.dp)
+                                .clip(CircleShape)
+                                .border(4.dp, Color.White, CircleShape)
+                                .clickable(enabled = !isCapturing) {
+                                    val capture = imageCapture ?: return@clickable
+                                    isCapturing = true
+
+                                    capture.takePicture(
+                                        ContextCompat.getMainExecutor(context),
+                                        object : ImageCapture.OnImageCapturedCallback() {
+                                            override fun onCaptureSuccess(image: ImageProxy) {
+                                                try {
+                                                    val buffer: ByteBuffer = image.planes[0].buffer
+                                                    val bytes = ByteArray(buffer.remaining())
+                                                    buffer.get(bytes)
+                                                    val rawBitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+
+                                                    val rotationDegrees = image.imageInfo.rotationDegrees
+                                                    val matrix = Matrix().apply {
+                                                        if (rotationDegrees != 0) postRotate(rotationDegrees.toFloat())
+                                                        if (lensFacing == CameraSelector.LENS_FACING_FRONT) postScale(-1f, 1f)
+                                                    }
+                                                    val orientedBitmap = Bitmap.createBitmap(rawBitmap, 0, 0, rawBitmap.width, rawBitmap.height, matrix, true)
+
+                                                    val tempFile = File.createTempFile("closet_full_", ".jpg", context.cacheDir)
+                                                    val outStream = FileOutputStream(tempFile)
+                                                    orientedBitmap.compress(Bitmap.CompressFormat.JPEG, 92, outStream)
+                                                    outStream.flush()
+                                                    outStream.close()
+
+                                                    val capturedUri = Uri.fromFile(tempFile)
+                                                    closeWithAnimation { onPhotoCaptured(capturedUri) }
+                                                } catch (_: Exception) {
+                                                    isCapturing = false
+                                                } finally {
+                                                    image.close()
+                                                }
+                                            }
+
+                                            override fun onError(exception: ImageCaptureException) {
+                                                isCapturing = false
+                                            }
+                                        }
+                                    )
+                                }
+                                .padding(6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(CircleShape)
+                                    .background(if (isCapturing) colors.accent else Color.White)
+                            )
+                        }
+
+                        IconButton(
+                            onClick = {
+                                lensFacing = if (lensFacing == CameraSelector.LENS_FACING_BACK) CameraSelector.LENS_FACING_FRONT else CameraSelector.LENS_FACING_BACK
+                            },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.5f))
+                        ) {
+                            Icon(Icons.Outlined.FlipCameraAndroid, contentDescription = "Cambia fotocamera", tint = Color.White, modifier = Modifier.size(24.dp))
+                        }
+                    }
+                }
+            } else {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -749,7 +1052,7 @@ fun FullFormatCameraDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(
-                        onClick = onDismiss,
+                        onClick = { closeWithAnimation(onDismiss) },
                         modifier = Modifier
                             .size(42.dp)
                             .clip(CircleShape)
@@ -889,7 +1192,8 @@ fun FullFormatCameraDialog(
                                                     outStream.flush()
                                                     outStream.close()
 
-                                                    onPhotoCaptured(Uri.fromFile(tempFile))
+                                                    val capturedUri = Uri.fromFile(tempFile)
+                                                    closeWithAnimation { onPhotoCaptured(capturedUri) }
                                                 } catch (_: Exception) {
                                                     isCapturing = false
                                                 } finally {
@@ -928,6 +1232,8 @@ fun FullFormatCameraDialog(
                     }
                 }
             }
+            }
+        }
         }
     }
 }

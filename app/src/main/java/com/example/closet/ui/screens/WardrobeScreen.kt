@@ -130,7 +130,7 @@ data class ClothingItem(
 )
 
 @Composable
-fun EmptyClosetState(isFolder: Boolean = false, isSearch: Boolean = false) {
+fun EmptyClosetState(isFolder: Boolean = false, isSearch: Boolean = false, customEmptyText: String? = null) {
     val colors = LocalOneUIColors.current
     Box(
         modifier = Modifier
@@ -150,6 +150,7 @@ fun EmptyClosetState(isFolder: Boolean = false, isSearch: Boolean = false) {
                 text = when {
                     isSearch -> "Nessun capo o cartella trovata"
                     isFolder -> "Questa cartella ÃƒÂ¨ vuota"
+                    customEmptyText != null -> customEmptyText
                     else -> "Nessun capo presente in questo armadio"
                 },
                 color = colors.textMuted,
@@ -520,10 +521,12 @@ fun WardrobeScreen(
     searchQuery: String = "",
     filterTags: Set<String> = emptySet(),
     scrollToTopTrigger: Int = 0,
+    onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val colors = LocalOneUIColors.current
+    val adaptive = LocalAdaptiveLayoutInfo.current
     val density = LocalDensity.current
     val availableClosets = viewModel.availableClosets
     val clothingItems = viewModel.clothingItems
@@ -578,6 +581,10 @@ fun WardrobeScreen(
 
     BackHandler(enabled = currentFolder != null) {
         currentFolder = null
+    }
+
+    BackHandler(enabled = currentFolder == null && !isItemEditMode && onBack != null) {
+        onBack?.invoke()
     }
 
     LaunchedEffect(targetWardrobeCloset) {
@@ -855,9 +862,10 @@ fun WardrobeScreen(
                         cellTotalHeightPx = with(density) { (itemHeightDp + 12.dp).toPx() }
                     }
 
+                    val gridCols = adaptive.wardrobeColumns
                     LazyVerticalGrid(
                         state = gridState,
-                        columns = GridCells.Fixed(2),
+                        columns = GridCells.Fixed(gridCols),
                         modifier = Modifier
                             .fillMaxSize()
                             .then(emptySpaceGestureModifier),
@@ -865,7 +873,7 @@ fun WardrobeScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        item(span = { GridItemSpan(2) }) {
+                        item(span = { GridItemSpan(gridCols) }) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -882,29 +890,41 @@ fun WardrobeScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        if (currentFolder != null) {
-                                            Surface(
-                                                shape = CircleShape,
-                                                color = colors.surfaceSecondary,
-                                                border = BorderStroke(0.5.dp, colors.cardBorder),
-                                                tonalElevation = 4.dp,
-                                                shadowElevation = 4.dp,
-                                                modifier = Modifier.size(36.dp)
-                                            ) {
-                                                IconButton(
-                                                    onClick = { currentFolder = null },
-                                                    modifier = Modifier.fillMaxSize()
+                                        AnimatedVisibility(
+                                            visible = !isItemEditMode && (currentFolder != null || onBack != null),
+                                            enter = fadeIn(tween(200)) + expandHorizontally(tween(220)),
+                                            exit = fadeOut(tween(160)) + shrinkHorizontally(tween(200))
+                                        ) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Surface(
+                                                    shape = CircleShape,
+                                                    color = colors.surfaceSecondary,
+                                                    border = BorderStroke(0.5.dp, colors.cardBorder),
+                                                    tonalElevation = 4.dp,
+                                                    shadowElevation = 4.dp,
+                                                    modifier = Modifier.size(36.dp)
                                                 ) {
-                                                    Icon(
-                                                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                                        contentDescription = "Torna all'armadio",
-                                                        tint = colors.accent,
-                                                        modifier = Modifier.size(19.dp)
-                                                    )
+                                                    IconButton(
+                                                        onClick = {
+                                                            if (currentFolder != null) {
+                                                                currentFolder = null
+                                                            } else {
+                                                                onBack?.invoke()
+                                                            }
+                                                        },
+                                                        modifier = Modifier.fillMaxSize()
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                                            contentDescription = if (currentFolder != null) "Torna all'armadio" else "Torna alle funzioni",
+                                                            tint = colors.accent,
+                                                            modifier = Modifier.size(19.dp)
+                                                        )
+                                                    }
                                                 }
+                                                Spacer(modifier = Modifier.width(8.dp))
                                             }
                                         }
                                         val wardrobeTitle = if (isItemEditMode) "Gestione elementi" else (currentFolder ?: "Armadio")
@@ -918,7 +938,7 @@ fun WardrobeScreen(
                                         ) { title ->
                                             Text(
                                                 text = title,
-                                                fontSize = 28.sp,
+                                                fontSize = adaptive.titleFontSize,
                                                 fontWeight = FontWeight.ExtraBold,
                                                 color = colors.textPrimary,
                                                 letterSpacing = 0.5.sp
@@ -1208,29 +1228,41 @@ fun WardrobeScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        if (currentFolder != null) {
-                                            Surface(
-                                                shape = CircleShape,
-                                                color = colors.surfaceSecondary,
-                                                border = BorderStroke(0.5.dp, colors.cardBorder),
-                                                tonalElevation = 4.dp,
-                                                shadowElevation = 4.dp,
-                                                modifier = Modifier.size(36.dp)
-                                            ) {
-                                                IconButton(
-                                                    onClick = { currentFolder = null },
-                                                    modifier = Modifier.fillMaxSize()
+                                        AnimatedVisibility(
+                                            visible = !isItemEditMode && (currentFolder != null || onBack != null),
+                                            enter = fadeIn(tween(200)) + expandHorizontally(tween(220)),
+                                            exit = fadeOut(tween(160)) + shrinkHorizontally(tween(200))
+                                        ) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Surface(
+                                                    shape = CircleShape,
+                                                    color = colors.surfaceSecondary,
+                                                    border = BorderStroke(0.5.dp, colors.cardBorder),
+                                                    tonalElevation = 4.dp,
+                                                    shadowElevation = 4.dp,
+                                                    modifier = Modifier.size(36.dp)
                                                 ) {
-                                                    Icon(
-                                                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                                        contentDescription = "Torna all'armadio",
-                                                        tint = colors.accent,
-                                                        modifier = Modifier.size(19.dp)
-                                                    )
+                                                    IconButton(
+                                                        onClick = {
+                                                            if (currentFolder != null) {
+                                                                currentFolder = null
+                                                            } else {
+                                                                onBack?.invoke()
+                                                            }
+                                                        },
+                                                        modifier = Modifier.fillMaxSize()
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                                            contentDescription = if (currentFolder != null) "Torna all'armadio" else "Torna alle funzioni",
+                                                            tint = colors.accent,
+                                                            modifier = Modifier.size(19.dp)
+                                                        )
+                                                    }
                                                 }
+                                                Spacer(modifier = Modifier.width(8.dp))
                                             }
                                         }
                                         val wardrobeTitle = if (isItemEditMode) "Gestione elementi" else (currentFolder ?: "Armadio")
@@ -1244,7 +1276,7 @@ fun WardrobeScreen(
                                         ) { title ->
                                             Text(
                                                 text = title,
-                                                fontSize = 28.sp,
+                                                fontSize = adaptive.titleFontSize,
                                                 fontWeight = FontWeight.ExtraBold,
                                                 color = colors.textPrimary,
                                                 letterSpacing = 0.5.sp

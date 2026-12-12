@@ -1,7 +1,15 @@
 package com.example.closet.ui.screens
 
+import android.content.Context
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import android.view.HapticFeedbackConstants
+import android.view.View
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 
@@ -78,6 +86,36 @@ val LightOneUIColors = OneUIColors(
 
 val LocalOneUIColors = compositionLocalOf { DarkOneUIColors }
 
+val LocalWheelHapticsEnabled = staticCompositionLocalOf { true }
+
+val LocalWheelHapticIntensity = staticCompositionLocalOf { 0.5f }
+
+fun performCustomTickHaptic(context: Context, view: View, intensity: Float) {
+    val clamped = intensity.coerceIn(0.1f, 1.0f)
+    try {
+        val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val manager = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+            manager?.defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+        }
+        if (vibrator != null && vibrator.hasVibrator()) {
+            val durationMs = (7L + (clamped * 15f).toLong()).coerceIn(7L, 22L)
+            val amplitude = if (vibrator.hasAmplitudeControl()) {
+                (24 + (clamped * 231f).toInt()).coerceIn(1, 255)
+            } else {
+                VibrationEffect.DEFAULT_AMPLITUDE
+            }
+            vibrator.vibrate(VibrationEffect.createOneShot(durationMs, amplitude))
+            return
+        }
+    } catch (_: Exception) {
+        // Fallback al feedback di sistema
+    }
+    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+}
+
 // =========================================================================
 // ENUM MODALITA' E NAVIGAZIONE
 // =========================================================================
@@ -108,7 +146,6 @@ enum class PageIndicatorVisibility {
 }
 
 enum class PageIndicatorPosition {
-    BOTTOM,
     RIGHT,
     LEFT
 }

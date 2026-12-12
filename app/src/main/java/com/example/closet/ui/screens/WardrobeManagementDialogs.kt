@@ -234,6 +234,7 @@ fun ManageClosetsDialog(
             tonalElevation = 8.dp,
             shadowElevation = 24.dp,
             modifier = Modifier
+                .adaptiveDialogWidth()
                 .fillMaxWidth(0.93f)
                 .heightIn(max = 650.dp)
                 .graphicsLayer {
@@ -1153,6 +1154,7 @@ fun ManageTagsDialog(
             tonalElevation = 8.dp,
             shadowElevation = 24.dp,
             modifier = Modifier
+                .adaptiveDialogWidth()
                 .fillMaxWidth(0.93f)
                 .heightIn(max = 650.dp)
                 .graphicsLayer {
